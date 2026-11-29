@@ -22,6 +22,7 @@ picture_h_size = 100              # 80..100 — shrink the picture if your CRT c
 picture_v_size = 100              # 80..100 — shrink the picture if your CRT cuts off the top/bottom edges (percent)
 picture_h_offset = 0              # -72..72 — move the picture right (+) or left (-), in pixels
 picture_v_offset = 0              # -28..28 — move the picture down (+) or up (-), in field lines
+pause_hold_minutes = 0            # 0..120 — keep the last frame on the CRT while paused, for up to this many minutes; 0 = close the video on pause
 
 [bridge.audio]
 sample_rate = 48000

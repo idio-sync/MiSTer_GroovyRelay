@@ -325,6 +325,10 @@ var bridgeFieldDecoders = map[string]bridgeFieldDecoder{
 		v, err := decodeIntInRange(s, -config.MaxPictureVOffset, config.MaxPictureVOffset)
 		return v, err
 	},
+	"video_pause_hold_minutes": func(s string) (any, error) {
+		v, err := decodeIntInRange(s, 0, config.MaxPauseHoldMinutes)
+		return v, err
+	},
 	"video_codec": func(s string) (any, error) {
 		v, err := decodeCodec(s)
 		return v, err
@@ -628,6 +632,7 @@ var bridgeFieldOverlays = map[string]bridgeFieldOverlay{
 	"video_picture_v_size":        func(c *config.BridgeConfig, v any) { c.Video.PictureVSize = v.(float64) },
 	"video_picture_h_offset":      func(c *config.BridgeConfig, v any) { c.Video.PictureHOffset = v.(int) },
 	"video_picture_v_offset":      func(c *config.BridgeConfig, v any) { c.Video.PictureVOffset = v.(int) },
+	"video_pause_hold_minutes":    func(c *config.BridgeConfig, v any) { c.Video.PauseHoldMinutes = v.(int) },
 	"video_codec":                 func(c *config.BridgeConfig, v any) { c.Video.Codec = v.(string) },
 	"video_nlc_near":              func(c *config.BridgeConfig, v any) { c.Video.NLCNear = v.(int) },
 	"video_nlc_pack":              func(c *config.BridgeConfig, v any) { c.Video.NLCPack = v.(string) },
@@ -687,6 +692,7 @@ var bridgeFieldScopes = map[string]adapters.ApplyScope{
 	"video_picture_v_size":         adapters.ScopeRestartCast,
 	"video_picture_h_offset":       adapters.ScopeRestartCast,
 	"video_picture_v_offset":       adapters.ScopeRestartCast,
+	"video_pause_hold_minutes":     adapters.ScopeHotSwap,
 	"video_codec":                  adapters.ScopeRestartCast,
 	"video_nlc_near":               adapters.ScopeRestartCast,
 	"video_nlc_pack":               adapters.ScopeRestartCast,

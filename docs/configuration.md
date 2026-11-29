@@ -4,7 +4,7 @@ Every setting lives in `config.toml` (written on first run; see [install.md](ins
 
 Topics with their own pages:
 
-- Video mode, aspect, field order, flicker filter, picture size and OSD: [picture.md](picture.md)
+- Video mode, aspect, field order, flicker filter, picture size, pause hold and OSD: [picture.md](picture.md)
 - Compression (`codec`, `nlc_*`): [groovynlc.md](groovynlc.md); `delta_lz4_enabled`: [operations.md](operations.md#experimental-adaptive-delta-lz4-blits)
 - Visualizer mode, AUX, Spotify Connect, AirPlay: [music.md](music.md)
 - Live HLS buffer (`[bridge.hls_buffer]`): [operations.md](operations.md#live-hls-buffering)
