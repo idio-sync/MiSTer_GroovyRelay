@@ -1170,6 +1170,13 @@ func (p *Plane) Run(ctx context.Context) error {
 			p.fpgaFrame.Store(a.FPGAFrame)
 			p.lastACKUnix.Store(time.Now().UnixNano())
 		}, prebufferTarget, prebufferTimeout)
+	// Cancelling ctx also kills ffmpeg (exec.CommandContext), so a pause,
+	// seek or stop during startup can surface here as ffmpeg_exit or
+	// video_pipe_eof. Report it as the cancellation it is: the manager
+	// keeps the session on context.Canceled but ends it on any other error.
+	if prebufferExit != "" && prebufferExit != "timeout" && ctx.Err() != nil {
+		prebufferExit = "context_cancelled"
+	}
 	switch prebufferExit {
 	case "context_cancelled", "ffmpeg_exit", "video_pipe_eof":
 		for _, fb := range videoPrebuffer {
@@ -1308,6 +1315,13 @@ func (p *Plane) Run(ctx context.Context) error {
 			}
 			return ctx.Err()
 		case <-procDone:
+			if ctx.Err() != nil {
+				// The cancel killed ffmpeg; select picked this ready case
+				// over ctx.Done. Not an EOF (see the prebuffer note above).
+				sessionEndReason = "context_cancelled"
+				_ = p.cfg.Sender.Send(groovy.BuildClose())
+				return ctx.Err()
+			}
 			sessionEndReason = "ffmpeg_exit"
 			_ = p.cfg.Sender.Send(groovy.BuildClose())
 			return nil
@@ -1496,8 +1510,12 @@ func (p *Plane) Run(ctx context.Context) error {
 			statWindow.observeQueues(len(videoCh), len(videoPrebuffer), len(audioCh), len(audioPrebuffer), audioRing.Len())
 			statWindow.observeVideoBacklogAfterPull(len(videoPrebuffer) + len(videoCh))
 			if fbClosed {
-				sessionEndReason = "video_pipe_eof"
 				_ = p.cfg.Sender.Send(groovy.BuildClose())
+				if ctx.Err() != nil {
+					sessionEndReason = "context_cancelled"
+					return ctx.Err()
+				}
+				sessionEndReason = "video_pipe_eof"
 				return nil
 			}
 			if fbOK {

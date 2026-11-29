@@ -80,20 +80,14 @@ func newDLNAIntegrationFixture(t *testing.T, mp4Fixture string) *dlnaIntegration
 
 	// Origin server that the SetAVTransportURI URL points at. HEAD has
 	// to return 200 OK for the validator to accept the URL; GET must
-	// stream the MP4 bytes so ffprobe sees a real media file.
+	// stream the MP4 bytes so ffprobe sees a real media file. It must
+	// honour Range like a real media server: the generated fixtures keep
+	// moov at the end, so ffmpeg seeks there and back, and a server that
+	// answers every Range with the whole file from byte 0 makes ffmpeg
+	// misread the file at random ("partial file", exit 183).
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		f, err := os.Open(mp4Path)
-		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		defer f.Close()
 		w.Header().Set("Content-Type", "video/mp4")
-		_, _ = io.Copy(w, f)
+		http.ServeFile(w, r, mp4Path)
 	}))
 	t.Cleanup(origin.Close)
 
