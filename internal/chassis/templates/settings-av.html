@@ -44,6 +44,13 @@
         (dict "Value" "off" "Label" "Off"))
       "Error" (errOf .Errors "video_interlace_filter")) }}
     {{ field (dict
+      "Name" "video_pause_hold_minutes" "Type" "number" "Label" "Hold picture on pause"
+      "Help" "Keeps the paused frame on the CRT instead of closing the video, then hands the screen back to the MiSTer after this many minutes so a still picture can't mark the tube. 10 minutes covers most pauses; 0 turns it off."
+      "Value" (itoa .Bridge.Video.PauseHoldMinutes)
+      "Scope" "hot" "InputWidth" "90px" "Unit" "min"
+      "Min" "0" "Max" "120" "Step" "1"
+      "Error" (errOf .Errors "video_pause_hold_minutes")) }}
+    {{ field (dict
       "Name" "video_codec" "Type" "select" "Label" "Compression"
       "Help" "How each frame is packed for the MiSTer. Auto uses LZ4 today. NLC needs the GroovyNLC core and falls back to LZ4 on the original core."
       "Value" .Bridge.Video.EffectiveCodec

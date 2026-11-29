@@ -262,6 +262,7 @@ func TestTransportText(t *testing.T) {
 		TransportPlay:        "PLAY ▶",
 		TransportFastForward: "FF ▶▶",
 		TransportRewind:      "REW ◀◀",
+		TransportPause:       "PAUSE ⏸",
 		Transport(0):         "",
 	}
 	for tr, want := range cases {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -203,6 +204,29 @@ type VideoConfig struct {
 	PictureVSize   float64 `toml:"picture_v_size"`
 	PictureHOffset int     `toml:"picture_h_offset"`
 	PictureVOffset int     `toml:"picture_v_offset"`
+	// PauseHoldMinutes keeps the last frame on the CRT while a cast is
+	// paused, for up to this many minutes, before handing the screen back
+	// to the core (default DefaultPauseHoldMinutes). 0 closes the video on
+	// pause. See PauseHoldDuration.
+	PauseHoldMinutes int `toml:"pause_hold_minutes"`
+}
+
+// DefaultPauseHoldMinutes covers most real pauses while staying far short
+// of the hours of static picture it takes to mark a CRT.
+// MaxPauseHoldMinutes caps bridge.video.pause_hold_minutes; two hours
+// covers any real pause.
+const (
+	DefaultPauseHoldMinutes = 10
+	MaxPauseHoldMinutes     = 120
+)
+
+// PauseHoldDuration is how long a pause holds the last frame on the CRT;
+// 0 means pause closes the video as before.
+func (v VideoConfig) PauseHoldDuration() time.Duration {
+	if v.PauseHoldMinutes <= 0 {
+		return 0
+	}
+	return time.Duration(v.PauseHoldMinutes) * time.Minute
 }
 
 // DefaultInterlaceFilter is the interlace anti-twitter strength used when
@@ -417,6 +441,9 @@ func (s *Sectioned) Validate() error {
 	}
 	if err := validatePicture(b.Video); err != nil {
 		return err
+	}
+	if b.Video.PauseHoldMinutes < 0 || b.Video.PauseHoldMinutes > MaxPauseHoldMinutes {
+		return fmt.Errorf("bridge.video.pause_hold_minutes must be 0..%d, got %d", MaxPauseHoldMinutes, b.Video.PauseHoldMinutes)
 	}
 	if b.Video.RGBMode != "rgb888" {
 		return fmt.Errorf("bridge.video.rgb_mode: only rgb888 is supported (got %q)", b.Video.RGBMode)

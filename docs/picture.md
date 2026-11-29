@@ -10,6 +10,7 @@ These live in Settings → Video & Audio, stored under `[bridge.video]`.
 | `interlace_field_order` (Field order) | `bff` (default), `tff` | Flip it if the picture shimmers or combs. Applies immediately, even mid-cast. |
 | `aspect_mode` (Aspect) | `auto` (default), `letterbox`, `zoom` | How widescreen sources fit the 4:3 frame. `letterbox` adds black bars; `zoom` fills the frame and crops the sides; `auto` detects black bars burned into the source, crops them, then letterboxes what remains. |
 | `interlace_filter` (Flicker filter) | `light` (default), `full`, `off` | Vertical softening against interlace flicker; see below. |
+| `pause_hold_minutes` (Hold picture on pause) | `10` (default), `0` (off) to `120` | Keeps the paused frame on the CRT; see below. Applies from the next pause. |
 | `rgb_mode` | `rgb888` | Pixel format sent to the MiSTer. Only `rgb888` is supported today. |
 
 ### Flicker filter
@@ -21,6 +22,14 @@ On interlaced modes (480i, 576i), a detail one line tall exists in only one fiel
 - `off`: full vertical sharpness, maximum flicker.
 
 It takes effect on the next cast and does nothing on 240p/288p. Film downscaled from HD is already soft vertically, so the difference shows mostly on subtitles, text, animation, and native 480-line sources.
+
+### Hold picture on pause
+
+Pausing a cast keeps the paused frame on screen, like a VCR or DVD player, for up to `pause_hold_minutes` (default `10`). The bridge stops FFmpeg and audio, saves the position, and keeps sending the last frame. The OSD shows `PAUSE ⏸` and still draws volume changes. Resume, seek, or a new cast replaces the still with no blank screen in between. Stop closes the video as before.
+
+Set it to `0` to close the video on pause instead; the Groovy core then resets its output and may bring up its screensaver until you resume.
+
+After the set number of minutes the bridge closes the video and hands the screen back to the core, so a static picture can't mark the tube. The cast stays paused and resumes from the same position. The hold applies to every adapter that pauses through the bridge (Plex, Jellyfin, URL, local files, DLNA, and the web UI). A pause during the first moments of a cast, before any frame has been shown, closes the video as before.
 
 ## Picture size and position
 
@@ -39,7 +48,7 @@ While a cast is playing, the bridge draws an old-TV-style OSD into the picture: 
 
 Configure it under `[bridge.osd]`; every setting applies live, mid-cast:
 
-- `enabled` (default `true`) turns the whole OSD on or off.
+- `enabled` (default `true`) turns the whole OSD on or off. `PLAY ▶` / `FF ▶▶` / `REW ◀◀`, and `PAUSE ⏸` when [the picture is held on pause](#hold-picture-on-pause), are part of it.
 - `clock` (default `false`) shows the local time under the channel banner, with `clock_24h` for `21:41` instead of `9:41 PM`. In Docker, set the `TZ` environment variable (for example `TZ=America/New_York`) or the clock shows UTC.
 
-The OSD appears only while something is playing; when paused or idle there is no picture to draw on.
+The OSD appears only while there is a picture: during playback, and while a pause holds the frame on screen. A plain pause or idle has no picture to draw on.

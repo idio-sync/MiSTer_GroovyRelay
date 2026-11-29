@@ -299,6 +299,7 @@ func defaultBridge() BridgeConfig {
 			InterlaceFilter:     DefaultInterlaceFilter,
 			PictureHSize:        DefaultPictureSize,
 			PictureVSize:        DefaultPictureSize,
+			PauseHoldMinutes:    DefaultPauseHoldMinutes,
 		},
 		Audio: AudioConfig{
 			SampleRate:   d.AudioSampleRate,

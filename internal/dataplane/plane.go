@@ -587,6 +587,19 @@ type Plane struct {
 	// regardless of subsequent send success — failed sends are visible as
 	// "blit payload send" WARNs.
 	deltaSelectedTotal uint64
+
+	// Pause hold (see pausehold.go). lastFrame is the newest frame the tick
+	// loop pulled, kept out of the pool and free of OSD pixels so a pause
+	// can keep showing it; osdScratch is the progressive OSD stamp target
+	// that keeps it clean. Both are tick-goroutine owned. holdReq is the
+	// control plane's request channel, served only by the tick loop once
+	// inTickLoop is set. keepRasterOnExit suppresses CLOSE when a held
+	// plane is cancelled so the next session's INIT inherits the picture.
+	lastFrame        *FrameBuf
+	osdScratch       []byte
+	holdReq          chan holdRequest
+	inTickLoop       atomic.Bool
+	keepRasterOnExit atomic.Bool
 }
 
 // NewPlane constructs a Plane that is ready to Run. The Sender inside cfg
@@ -629,6 +642,10 @@ func NewPlane(cfg PlaneConfig) *Plane {
 		codec:            codec,
 		deltaLZ4Enabled:  deltaLZ4Enabled,
 		fieldDiagEnabled: fieldDiagEnabled,
+		holdReq:          make(chan holdRequest),
+	}
+	if !cfg.Modeline.Interlaced() {
+		p.osdScratch = make([]byte, frameBytes)
 	}
 	p.effCodec.Store(codec)
 	p.outputVolume.Store(int32(clampOutputVolume(cfg.OutputVolume)))
@@ -1153,6 +1170,13 @@ func (p *Plane) Run(ctx context.Context) error {
 			p.fpgaFrame.Store(a.FPGAFrame)
 			p.lastACKUnix.Store(time.Now().UnixNano())
 		}, prebufferTarget, prebufferTimeout)
+	// Cancelling ctx also kills ffmpeg (exec.CommandContext), so a pause,
+	// seek or stop during startup can surface here as ffmpeg_exit or
+	// video_pipe_eof. Report it as the cancellation it is: the manager
+	// keeps the session on context.Canceled but ends it on any other error.
+	if prebufferExit != "" && prebufferExit != "timeout" && ctx.Err() != nil {
+		prebufferExit = "context_cancelled"
+	}
 	switch prebufferExit {
 	case "context_cancelled", "ffmpeg_exit", "video_pipe_eof":
 		for _, fb := range videoPrebuffer {
@@ -1271,16 +1295,65 @@ func (p *Plane) Run(ctx context.Context) error {
 	// NewPlane and SetFieldOrder); seeding nextField here would double-encode
 	// it and cancel the flip out across a restart.
 
+	// Pause hold state (see pausehold.go). procDone is nilled once the hold
+	// stops the source so its exit no longer ends the session; holdExpiry
+	// fires when the hold's time limit runs out.
+	var (
+		holding    bool
+		holdExpiry <-chan time.Time
+	)
+	procDone := proc.Done()
+	p.inTickLoop.Store(true)
+	defer p.inTickLoop.Store(false)
+
 	for {
 		select {
 		case <-ctx.Done():
 			sessionEndReason = "context_cancelled"
-			_ = p.cfg.Sender.Send(groovy.BuildClose())
+			if !holding || !p.keepRasterOnExit.Load() {
+				_ = p.cfg.Sender.Send(groovy.BuildClose())
+			}
 			return ctx.Err()
-		case <-proc.Done():
+		case <-procDone:
+			if ctx.Err() != nil {
+				// The cancel killed ffmpeg; select picked this ready case
+				// over ctx.Done. Not an EOF (see the prebuffer note above).
+				sessionEndReason = "context_cancelled"
+				_ = p.cfg.Sender.Send(groovy.BuildClose())
+				return ctx.Err()
+			}
 			sessionEndReason = "ffmpeg_exit"
 			_ = p.cfg.Sender.Send(groovy.BuildClose())
 			return nil
+		case req := <-p.holdReq:
+			if holding {
+				req.reply <- true
+				break
+			}
+			if p.lastFrame == nil {
+				req.reply <- false
+				break
+			}
+			holding = true
+			procDone = nil
+			// Stop the source off the tick goroutine: ffmpeg's Stop waits
+			// for the child to be reaped. The readers then hit EOF (or
+			// ctx at release) on their own; nothing pulls from them again.
+			go proc.Stop()
+			if req.maxHold > 0 {
+				holdTimer := time.NewTimer(req.maxHold)
+				defer holdTimer.Stop()
+				holdExpiry = holdTimer.C
+			}
+			slog.Info("pause hold engaged; holding the last frame on the CRT",
+				"max_hold_s", req.maxHold.Seconds(),
+				"position_s", p.Position().Seconds())
+			req.reply <- true
+		case <-holdExpiry:
+			sessionEndReason = "pause_hold_expired"
+			slog.Info("pause hold expired; releasing the CRT")
+			_ = p.cfg.Sender.Send(groovy.BuildClose())
+			return ErrPauseHoldExpired
 		case a := <-ackCh:
 			p.audioReady.Store(audioEnabled && a.AudioReady())
 			p.fpgaFrame.Store(a.FPGAFrame)
@@ -1410,12 +1483,39 @@ func (p *Plane) Run(ctx context.Context) error {
 				// intended field-order parity, not wire delivery.
 				parity.recordSent(frameNum, emitField)
 			}
+			if holding {
+				// Paused: resend the held frame (with the live OSD) every
+				// field so the core keeps scanning a real picture. No audio
+				// is sent and the position does not advance.
+				sendStats := p.sendField(frameNum, emitField,
+					p.fieldPayload(p.lastFrame.Data[:p.lastFrame.N], videoHeight, emitField, time.Now()))
+				if !sendStats.skipped {
+					statWindow.fieldsSent++
+					sessionTotalFields++
+				}
+				statWindow.observeField(sendStats, p.fieldBudgetThreshold())
+				if p.cfg.Modeline.Interlaced() {
+					nextField ^= 1
+				} else {
+					nextField = 0
+				}
+				if correction, ok := rasterCorrection(latestACK, p.cfg.Modeline, linePeriod, fieldPeriod, lastCorrectedEcho); ok {
+					clock.correct(correction)
+					lastCorrectedEcho = latestACK.FrameEcho
+				}
+				resetTimer(timer, clock.delay(time.Now()))
+				break
+			}
 			fb, fbOK, fbClosed := pullVideoFrame(&videoPrebuffer, videoCh)
 			statWindow.observeQueues(len(videoCh), len(videoPrebuffer), len(audioCh), len(audioPrebuffer), audioRing.Len())
 			statWindow.observeVideoBacklogAfterPull(len(videoPrebuffer) + len(videoCh))
 			if fbClosed {
-				sessionEndReason = "video_pipe_eof"
 				_ = p.cfg.Sender.Send(groovy.BuildClose())
+				if ctx.Err() != nil {
+					sessionEndReason = "context_cancelled"
+					return ctx.Err()
+				}
+				sessionEndReason = "video_pipe_eof"
 				return nil
 			}
 			if fbOK {
@@ -1426,15 +1526,7 @@ func (p *Plane) Run(ctx context.Context) error {
 				}
 				consecutiveUnderruns = 0
 				consecutiveUnderrunFrom = time.Time{}
-				var payload []byte
-				if p.cfg.Modeline.Interlaced() {
-					ExtractFieldFromFrameInto(p.fieldScratch, fb.Data[:fb.N],
-						p.cfg.FieldWidth, videoHeight, p.cfg.BytesPerPixel, emitField)
-					payload = p.fieldScratch
-				} else {
-					payload = fb.Data[:fb.N]
-				}
-				p.stampOSD(payload, time.Now())
+				payload := p.fieldPayload(fb.Data[:fb.N], videoHeight, emitField, time.Now())
 				sendStats := p.sendField(frameNum, emitField, payload)
 				if !sendStats.skipped {
 					statWindow.fieldsSent++
@@ -1444,7 +1536,9 @@ func (p *Plane) Run(ctx context.Context) error {
 				// Trailing Put — invariant (2): sendField does not return
 				// errors out of Run, so unconditional Put after sendField
 				// is safe. defer is reserved for panic-prone code paths.
-				p.framePool.Put(fb)
+				// The frame itself is retained as lastFrame for a pause
+				// hold; the one it replaces goes back to the pool.
+				p.retainLastFrame(fb)
 				if !sendStats.skipped {
 					p.framesTotal.Add(1)
 				}

@@ -38,7 +38,7 @@ type scenarioHarness struct {
 // (OS-assigned — scenarios don't depend on a stable source port since they
 // don't reuse the sender across test cases). ACKs are enabled with
 // audioReady=true so the Plane's audio pump path runs.
-func newScenarioHarness(t *testing.T) *scenarioHarness {
+func newScenarioHarness(t *testing.T, configure ...func(*config.BridgeConfig)) *scenarioHarness {
 	t.Helper()
 	l, err := fakemister.NewListener("127.0.0.1:0")
 	if err != nil {
@@ -112,6 +112,9 @@ func newScenarioHarness(t *testing.T) *scenarioHarness {
 			Codec:               config.CodecAuto,
 		},
 		Audio: config.AudioConfig{SampleRate: 48000, Channels: 2},
+	}
+	for _, fn := range configure {
+		fn(&bridge)
 	}
 	mgr := core.NewManager(bridge, sender)
 

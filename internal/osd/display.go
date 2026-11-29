@@ -45,6 +45,9 @@ const (
 	TransportPlay Transport = iota + 1
 	TransportFastForward
 	TransportRewind
+	// TransportPause is shown when a pause holds the last frame on screen
+	// (bridge.video.pause_hold_minutes); a plain pause has no picture.
+	TransportPause
 )
 
 // Display is the OSD state shared between the control plane (Show*, from
@@ -290,6 +293,8 @@ func transportText(t Transport) string {
 		return "FF ▶▶"
 	case TransportRewind:
 		return "REW ◀◀"
+	case TransportPause:
+		return "PAUSE ⏸"
 	}
 	return ""
 }

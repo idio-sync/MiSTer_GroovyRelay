@@ -99,6 +99,11 @@ type Manager struct {
 	active         *activeSession
 	nextGeneration uint64
 
+	// held is a plane holding the paused frame on the CRT. It is never
+	// m.plane: a paused session still has no plane, so status, scopes and
+	// exit handling treat it as stopped. See holdPausedFrameLocked.
+	held *heldPlane
+
 	// audioDSPRuntime is the currently auditioned tone/EQ params (committed
 	// or preview). audioDSPPersisted is true when runtime == m.bridge.Audio.DSP.
 	audioDSPRuntime   config.AudioDSP
@@ -133,6 +138,22 @@ type planeRunner interface {
 
 var newPlane = func(cfg dataplane.PlaneConfig) planeRunner {
 	return dataplane.NewPlane(cfg)
+}
+
+// stillHolder is the part of *dataplane.Plane behind pause hold. It is
+// optional so test planes that lack it keep the plain pause path.
+type stillHolder interface {
+	HoldStill(maxHold time.Duration) bool
+	SkipCloseOnCancel()
+	SetFieldOrder(string) error
+}
+
+// heldPlane is a paused session's plane, kept running to hold its last
+// frame on the CRT until resume, seek, stop or the hold limit.
+type heldPlane struct {
+	plane  planeRunner
+	holder stillHolder
+	cancel context.CancelFunc
 }
 
 // BinaryResolver is the manager's narrow view of an external binary resolver.
@@ -305,6 +326,9 @@ func resolveBinary(r BinaryResolver, fallback string) (string, error) {
 func (m *Manager) logPlaneExit(runErr error) {
 	if runErr == nil || errors.Is(runErr, context.Canceled) {
 		return
+	}
+	if errors.Is(runErr, dataplane.ErrPauseHoldExpired) {
+		return // the plane already logged it; the session stays paused
 	}
 	if groovynet.IsInitACKTimeout(runErr) {
 		slog.Warn(
@@ -857,6 +881,24 @@ func (m *Manager) startPlaneLocked(req SessionRequest, offsetMs int,
 	// orphan benign at the controller-side and only observable in PMS
 	// dashboards.
 	genuinePreempt := oldRef != "" && oldRef != req.AdapterRef
+	// A held pause frame stays on the CRT until this plane's INIT replaces
+	// it, so resume and seek go straight from the still to the new picture.
+	releasedHold := m.held != nil
+	if releasedHold {
+		m.releaseHeldLocked(false)
+		if !m.startGuardMatchesLocked(guard, requireIdle) {
+			return errAdapterRefChanged
+		}
+	}
+	// planeSetupErr wraps a setup failure that leaves no plane running. If
+	// the held frame was released without CLOSE, close the video now so the
+	// still is not left on the CRT indefinitely.
+	planeSetupErr := func(err error) error {
+		if releasedHold && m.sender != nil {
+			_ = m.sender.Send(groovy.BuildClose())
+		}
+		return fmt.Errorf("%w: %w", ErrPlaneError, err)
+	}
 	if m.cancelFn != nil {
 		// The slog line is kept unconditional: it logs at debug volume
 		// for operators tracing a replay path. For same-session replay
@@ -893,12 +935,12 @@ func (m *Manager) startPlaneLocked(req SessionRequest, offsetMs int,
 	// visible — so 501 (generic failure) is the right SOAP fault.
 	preset, err := ResolvePreset(m.bridge.Video.Modeline)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrPlaneError, err)
+		return planeSetupErr(err)
 	}
 	modeline := preset.Modeline
 	rgbMode, err := resolveRGBMode(m.bridge.Video.RGBMode)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrPlaneError, err)
+		return planeSetupErr(err)
 	}
 
 	// Groovy SWITCHRES carries full-frame vActive even for interlaced modes;
@@ -918,7 +960,7 @@ func (m *Manager) startPlaneLocked(req SessionRequest, offsetMs int,
 	audioInputHeaders := req.MediaInputPolicy.FilterHeaders(req.AudioInputHeaders)
 	aspectMode, err := m.effectiveAspectMode(req)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrPlaneError, err)
+		return planeSetupErr(err)
 	}
 	audioRate, audioChans, suppressAudio, normalizedProbe := effectiveSessionAudio(req, m.bridge.Audio, probe)
 	probe = normalizedProbe
@@ -1189,6 +1231,9 @@ func (m *Manager) pauseLocked(guard sessionGuard) error {
 	if !m.active.req.Capabilities.CanPause {
 		return fmt.Errorf("adapter does not support pause")
 	}
+	if m.holdPausedFrameLocked() {
+		return m.fsm.Transition(EvPause)
+	}
 	// Snapshot current plane position so Play() can resume from it.
 	if m.plane != nil {
 		m.active.pausedPosition = m.plane.Position()
@@ -1208,6 +1253,59 @@ func (m *Manager) pauseLocked(guard sessionGuard) error {
 		}
 	}
 	return m.fsm.Transition(EvPause)
+}
+
+// holdPausedFrameLocked tries to pause by holding the plane's last frame on
+// the CRT (bridge.video.pause_hold_minutes) instead of cancelling it, whose
+// CLOSE resets the core's video. On success the plane moves from m.plane to
+// m.held, the session looks paused with no plane, and the position is
+// snapshotted from the now-frozen plane. It reports false, leaving the
+// plane untouched for the plain pause path, when the hold is off, the plane
+// cannot hold, or it has no frame yet.
+func (m *Manager) holdPausedFrameLocked() bool {
+	maxHold := m.bridge.Video.PauseHoldDuration()
+	if maxHold <= 0 || m.plane == nil || m.cancelFn == nil || m.held != nil {
+		return false
+	}
+	holder, ok := m.plane.(stillHolder)
+	if !ok || !holder.HoldStill(maxHold) {
+		return false
+	}
+	plane := m.plane
+	m.active.pausedPosition = plane.Position()
+	// handlePlaneExit ignores a plane that is no longer m.plane, so keep
+	// the probed codec and core visible here, as it would.
+	if codec := plane.EffectiveCodec(); codec != "" {
+		m.active.meter.Pipeline.Codec = string(codec)
+	}
+	if core := plane.Core(); core != groovy.CoreUnknown {
+		m.active.meter.Pipeline.MisterCore = core.String()
+	}
+	m.held = &heldPlane{plane: plane, holder: holder, cancel: m.cancelFn}
+	m.plane = nil
+	m.cancelFn = nil
+	slog.Debug("pausing active session; holding last frame", "max_hold", maxHold)
+	m.osd.ShowTransport(osd.TransportPause, m.now())
+	return true
+}
+
+// releaseHeldLocked stops the held pause frame and waits for its plane to
+// exit. sendClose=false leaves the still on the CRT for the next plane's
+// INIT; true closes the video as a plain stop does. Like every plane
+// teardown it drops m.mu while waiting, so callers re-check their guard.
+func (m *Manager) releaseHeldLocked(sendClose bool) {
+	h := m.held
+	if h == nil {
+		return
+	}
+	m.held = nil
+	if !sendClose {
+		h.holder.SkipCloseOnCancel()
+	}
+	h.cancel()
+	m.mu.Unlock()
+	<-h.plane.Done()
+	m.mu.Lock()
 }
 
 // Play resumes a paused session by respawning the data plane at the
@@ -1335,6 +1433,9 @@ func (m *Manager) SetInterlaceFieldOrder(order string) error {
 	m.bridge.Video.InterlaceFieldOrder = order
 	if m.plane != nil {
 		return m.plane.SetFieldOrder(order)
+	}
+	if m.held != nil {
+		return m.held.holder.SetFieldOrder(order)
 	}
 	return nil
 }
@@ -1639,6 +1740,12 @@ func (m *Manager) stopLocked(guard sessionGuard) error {
 	}
 	if m.active != nil || m.plane != nil {
 		slog.Debug("stopping active session")
+	}
+	if m.held != nil {
+		m.releaseHeldLocked(true)
+		if !m.sessionGuardMatchesLocked(guard) {
+			return errAdapterRefChanged
+		}
 	}
 	if m.cancelFn != nil {
 		prev := m.plane

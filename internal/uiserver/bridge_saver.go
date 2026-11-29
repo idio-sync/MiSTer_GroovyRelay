@@ -521,6 +521,9 @@ func diffBridgeConfig(oldCfg, newCfg config.BridgeConfig) []string {
 	if oldCfg.Video.PictureVOffset != newCfg.Video.PictureVOffset {
 		keys = append(keys, "video.picture_v_offset")
 	}
+	if oldCfg.Video.PauseHoldMinutes != newCfg.Video.PauseHoldMinutes {
+		keys = append(keys, "video.pause_hold_minutes")
+	}
 	if oldCfg.Video.RGBMode != newCfg.Video.RGBMode {
 		keys = append(keys, "video.rgb_mode")
 	}
@@ -629,6 +632,10 @@ func scopeForBridgeField(key string) adapters.ApplyScope {
 	case "visualizer.mode":
 		return adapters.ScopeNextCast
 	case "video.interlace_field_order":
+		return adapters.ScopeHotSwap
+	case "video.pause_hold_minutes":
+		// Read by Manager at each pause; a hold already on screen keeps
+		// the limit it started with.
 		return adapters.ScopeHotSwap
 	case "audio.output_volume":
 		return adapters.ScopeHotSwap
