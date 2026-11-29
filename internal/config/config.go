@@ -206,14 +206,19 @@ type VideoConfig struct {
 	PictureVOffset int     `toml:"picture_v_offset"`
 	// PauseHoldMinutes keeps the last frame on the CRT while a cast is
 	// paused, for up to this many minutes, before handing the screen back
-	// to the core. 0 (default) closes the video on pause. See
-	// PauseHoldDuration.
+	// to the core (default DefaultPauseHoldMinutes). 0 closes the video on
+	// pause. See PauseHoldDuration.
 	PauseHoldMinutes int `toml:"pause_hold_minutes"`
 }
 
-// MaxPauseHoldMinutes caps bridge.video.pause_hold_minutes. A static
-// picture left for hours can mark a CRT; two hours covers any real pause.
-const MaxPauseHoldMinutes = 120
+// DefaultPauseHoldMinutes covers most real pauses while staying far short
+// of the hours of static picture it takes to mark a CRT.
+// MaxPauseHoldMinutes caps bridge.video.pause_hold_minutes; two hours
+// covers any real pause.
+const (
+	DefaultPauseHoldMinutes = 10
+	MaxPauseHoldMinutes     = 120
+)
 
 // PauseHoldDuration is how long a pause holds the last frame on the CRT;
 // 0 means pause closes the video as before.

@@ -27,8 +27,15 @@ func TestSectionedValidate_PauseHoldMinutesRange(t *testing.T) {
 }
 
 func TestPauseHoldDuration(t *testing.T) {
-	if d := defaultBridge().Video.PauseHoldDuration(); d != 0 {
-		t.Errorf("default PauseHoldDuration = %v, want 0 (off)", d)
+	if d := defaultBridge().Video.PauseHoldDuration(); d != DefaultPauseHoldMinutes*time.Minute {
+		t.Errorf("default PauseHoldDuration = %v, want %d minutes", d, DefaultPauseHoldMinutes)
+	}
+	// A config without the key gets the default; an explicit 0 turns it off.
+	if v := loadVideo(t, "modeline = \"NTSC_480i\"\n"); v.PauseHoldMinutes != DefaultPauseHoldMinutes {
+		t.Errorf("PauseHoldMinutes with the key absent = %d, want %d", v.PauseHoldMinutes, DefaultPauseHoldMinutes)
+	}
+	if v := loadVideo(t, "pause_hold_minutes = 0\n"); v.PauseHoldMinutes != 0 {
+		t.Errorf("explicit pause_hold_minutes = 0 loaded as %d, want 0 (off)", v.PauseHoldMinutes)
 	}
 	if d := (VideoConfig{PauseHoldMinutes: 5}).PauseHoldDuration(); d != 5*time.Minute {
 		t.Errorf("PauseHoldDuration(5) = %v, want 5m", d)
