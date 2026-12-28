@@ -5,11 +5,14 @@
     return;
   }
 
-  const KNOWN_SOURCES = ['streams', 'plex', 'jellyfin', 'dlna', 'spotify', 'airplay', 'url', 'local', 'localfiles', 'aux'];
+  const KNOWN_SOURCES = ['streams', 'plex', 'jellyfin', 'dlna', 'spotify', 'airplay', 'input', 'aux'];
+  // Started from the INPUT row, so they share its lamp.
+  const INPUT_SOURCES = ['url', 'torrent', 'localfiles'];
 
   function normalizeSourceID(source) {
     if (!source || typeof source !== 'string') return '';
     const id = source.toLowerCase();
+    if (INPUT_SOURCES.indexOf(id) >= 0) return 'input';
     return KNOWN_SOURCES.indexOf(id) >= 0 ? id : '';
   }
 
@@ -129,9 +132,11 @@
     dlna: 'CAST FROM A DLNA APP',
     spotify: 'CAST FROM THE SPOTIFY APP',
     airplay: 'CAST WITH AIRPLAY',
+    input: 'PASTE A LINK OR PICK A FILE',
     aux: 'PRESS TO START CAPTURE',
   };
   const SETUP_HINT = 'PRESS AGAIN FOR SETUP';
+  const AUX_HINT = 'SET IN CONFIG.TOML'; // AUX has no setup page
   let armedID = '';
   let armTimer = null;
 
@@ -146,29 +151,24 @@
   function inputInfo(el) {
     const id = el.getAttribute('data-source-id') || '';
     const label = lampLabel(el);
+    const setup = id !== 'aux';
+    const hint = setup ? SETUP_HINT : AUX_HINT;
     if (el.classList.contains('issue')) {
       const detail = (el.dataset.lastError || 'CHECK SETUP').toUpperCase();
-      return { lines: [label, `ISSUE: ${detail}`, SETUP_HINT], setup: true };
+      return { lines: [label, `ISSUE: ${detail}`, hint], setup };
     }
     if (el.classList.contains('casting')) {
       return { lines: [label, 'ON AIR', ''], setup: false };
     }
     if (el.classList.contains('configured-idle')) {
-      return { lines: [label, `READY · ${HINTS[id] || 'CAST FROM ITS APP'}`, SETUP_HINT], setup: true };
+      return { lines: [label, `READY · ${HINTS[id] || 'CAST FROM ITS APP'}`, hint], setup };
     }
-    return { lines: [label, 'NOT CONFIGURED', SETUP_HINT], setup: true };
+    return { lines: [label, 'NOT CONFIGURED', hint], setup };
   }
 
   function openSetup(id) {
-    document.body.classList.add('settings-open');
-    const tab = document.querySelector('.settings-tab[data-tab="adapters"]');
-    if (tab && typeof tab.click === 'function') tab.click();
-    const section = document.querySelector(`[data-adapter-section="${id}"]`);
-    const field = section ? null : document.querySelector(`.settings-pane[data-pane="adapters"] [data-adapter="${id}"]`);
-    const target = section || (field && (field.closest('.settings-section') || field));
-    if (target && typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ block: 'start' });
-    }
+    const settings = window.Chassis.settings;
+    if (settings && settings.open) settings.open(id);
   }
 
   function onKey(el) {

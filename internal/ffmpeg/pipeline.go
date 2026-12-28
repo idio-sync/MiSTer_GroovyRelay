@@ -168,6 +168,12 @@ type PictureArea struct {
 	X, Y, W, H int
 }
 
+// audioGapFilter writes silence wherever the source's audio timestamps have a
+// gap, including before a late first sample. The s16le output carries no
+// timestamps and the data plane pairs it with video by position, so an
+// unfilled gap would make all later audio play early.
+const audioGapFilter = "aresample=async=1:first_pts=0"
+
 // pictureArea resolves s.Picture, treating an empty rect as the full raster.
 func pictureArea(s PipelineSpec) PictureArea {
 	if s.Picture.W <= 0 || s.Picture.H <= 0 {
@@ -201,9 +207,9 @@ func picturePlacement(s PipelineSpec) []string {
 // buffer on the target CRT. All four shipped modelines drive a 15 kHz analog
 // CRT whose visible area is 4:3, so the 720×N output buffer is rendered with
 // non-square pixels (8:9 PAR for NTSC 480i, etc.) and undoes any horizontal
-// stretch we apply in the filter chain. To get correct aspect on screen we
-// scale the source into a logical square-pixel canvas of (OutputHeight × 4/3,
-// OutputHeight) and anamorphic-stretch as the final filter step.
+// stretch we apply in the filter chain. To get correct aspect on screen the
+// source is fitted by its display aspect relative to 4:3, not to the raster's
+// W:H. See displayAspectFitScale.
 //
 // v1 hardcodes 4:3 because every shipped preset is a 4:3 CRT preset; if we
 // ever need to support 16:9 NTSC monitors or non-4:3 arcade tubes this would
@@ -227,8 +233,9 @@ func cropFilter(r CropRect, probe *ProbeResult) string {
 		r.W, w, r.H, h, r.X, w, r.Y, h)
 }
 
-// logicalCanvas returns the square-pixel (W,H) the source is fitted into
-// before anamorphic-stretch to (OutputWidth, OutputHeight). For NTSC 480i
+// logicalCanvas returns the square-pixel (W,H) the visualizer is drawn on
+// before its anamorphic stretch to (OutputWidth, OutputHeight). Video sources
+// skip it and scale straight to the raster. For NTSC 480i
 // (480 high) it returns (640, 480); for NTSC 240p (240 high) it returns
 // (320, 240); PAL 576i (576 high) → (768, 576); PAL 288p (288 high) → (384,
 // 288). All four are even on both axes so subsequent scale/pad/crop don't
@@ -252,21 +259,20 @@ func logicalCanvas(outputHeight int) (int, int) {
 //
 // Order is load-bearing:
 //  1. bwdif (only if interlaced source) → one progressive frame per input field.
-//  2. crop/scale/pad for aspect mode in a square-pixel logical canvas.
-//  3. anamorphic stretch from logical canvas to OutputWidth×OutputHeight
-//     (or to the calibrated picture area's size).
-//  4. subtitle burn-in on the stretched buffer, then placement of the
+//  2. crop/scale/pad for aspect mode, straight into OutputWidth×OutputHeight
+//     (or the calibrated picture area's size).
+//  3. subtitle burn-in on the fitted picture, then placement of the
 //     picture area in the raster, then the interlace low-pass.
-//  5. format=bgr24, then fps=<OutputFpsExpr> → normalize every source to the
+//  4. format=bgr24, then fps=<OutputFpsExpr> → normalize every source to the
 //     modeline's field cadence. fps runs last because it duplicates frames
 //     (2.5x for film); any filter after it would redo identical work per
 //     duplicate (~39% more total ffmpeg CPU on 1080p24 film).
 //
-// The aspect chain operates in the logical (square-pixel) canvas so a 4:3
-// source fills the visible 4:3 CRT area exactly and a 16:9 source produces
-// correct top/bottom letterbox bars. The anamorphic stretch in step 4 is the
-// inverse of the CRT's horizontal squish, so the picture lands at correct
-// aspect on screen.
+// The aspect fit treats the picture area as a 4:3 screen whatever its pixel
+// dimensions, so a 4:3 source fills it exactly and a 16:9 source gets correct
+// top/bottom letterbox bars. The picture is resampled once: going through a
+// square-pixel canvas first (640 wide at 480i, 320 at 240p) would discard
+// horizontal detail the 720-wide raster can show.
 func buildFilterChain(s PipelineSpec) string {
 	var filters []string
 
@@ -280,66 +286,56 @@ func buildFilterChain(s PipelineSpec) string {
 		filters = append(filters, "bwdif=mode=send_field")
 	}
 
-	// 2. Aspect / crop in the square-pixel logical canvas. The fit is
+	// 2. Aspect / crop into the picture area. The fit is
 	//    computed from the source's display aspect (ffmpeg's `dar` =
 	//    iw/ih*sar) rather than its storage dimensions: anamorphic sources
 	//    (DVD 720x480 at SAR 32:27 or 8:9, HDV 1440x1080 at 4:3) otherwise
 	//    land at the wrong aspect. The crop rect is in storage pixels, so it
 	//    runs first and leaves SAR intact for the fit.
-	logicalW, logicalH := logicalCanvas(s.OutputHeight)
+	area := pictureArea(s)
+	sar := displaySampleAspect(area.W, area.H)
 	switch {
 	case s.AspectMode == "auto" && s.CropRect != nil:
 		filters = append(filters,
 			cropFilter(*s.CropRect, s.SourceProbe),
-			displayAspectFitScale(logicalW, logicalH, "min"),
-			"setsar=1",
-			fmt.Sprintf("pad=w=%d:h=%d:x=(ow-iw)/2:y=(oh-ih)/2:color=black", logicalW, logicalH),
+			displayAspectFitScale(area.W, area.H, "min"),
+			sar,
+			fmt.Sprintf("pad=w=%d:h=%d:x=(ow-iw)/2:y=(oh-ih)/2:color=black", area.W, area.H),
 		)
 	case s.AspectMode == "zoom":
 		filters = append(filters,
-			displayAspectFitScale(logicalW, logicalH, "max"),
-			"setsar=1",
-			fmt.Sprintf("crop=%d:%d", logicalW, logicalH),
+			displayAspectFitScale(area.W, area.H, "max"),
+			sar,
+			fmt.Sprintf("crop=%d:%d", area.W, area.H),
 		)
 	default: // letterbox, or auto with no probed rect yet
 		filters = append(filters,
-			displayAspectFitScale(logicalW, logicalH, "min"),
-			"setsar=1",
-			fmt.Sprintf("pad=w=%d:h=%d:x=(ow-iw)/2:y=(oh-ih)/2:color=black", logicalW, logicalH),
+			displayAspectFitScale(area.W, area.H, "min"),
+			sar,
+			fmt.Sprintf("pad=w=%d:h=%d:x=(ow-iw)/2:y=(oh-ih)/2:color=black", area.W, area.H),
 		)
 	}
 
-	// 3. Anamorphic stretch from logical canvas to the output buffer.
-	//    For NTSC 480i this is 640×480 → 720×480 (PAR 8:9); the CRT undoes
-	//    the stretch on display so the picture lands at correct 4:3 aspect.
-	//    A calibrated picture area folds its shrink into this same scale,
-	//    so the picture is resampled once.
-	area := pictureArea(s)
-	if logicalW != area.W || logicalH != area.H {
-		filters = append(filters,
-			fmt.Sprintf("scale=w=%d:h=%d", area.W, area.H))
-	}
-
-	// 4. Subtitle burn-in on the stretched buffer. Only filesystem paths
+	// 3. Subtitle burn-in on the fitted picture. Only filesystem paths
 	//    work for libass; URL-sourced captions must be downloaded by the
-	//    adapter first. Burning after the anamorphic stretch keeps subtitle
-	//    glyphs proportioned in screen space rather than logical space.
+	//    adapter first. Burning after the fit renders glyphs at the
+	//    raster's resolution and lets them use the letterbox bars.
 	if s.SubtitlePath != "" {
 		filters = append(filters,
 			fmt.Sprintf("subtitles=filename='%s':si=%d", escapeSubtitlePath(s.SubtitlePath), s.SubtitleIndex))
 	}
 
-	// 4a. Place the calibrated picture in the raster. After subtitles so
+	// 3a. Place the calibrated picture in the raster. After subtitles so
 	//     they stay inside the picture the CRT actually shows.
 	filters = append(filters, picturePlacement(s)...)
 
-	// 4b. Interlace anti-twitter low-pass, after subtitles and placement
+	// 3b. Interlace anti-twitter low-pass, after subtitles and placement
 	//     so burned-in text and the picture's edge are filtered too.
 	if f := interlaceFilter(s.InterlaceFilter); f != "" {
 		filters = append(filters, f)
 	}
 
-	// 5. Convert to the wire pixel format at source rate, then normalize to
+	// 4. Convert to the wire pixel format at source rate, then normalize to
 	//    the modeline's field cadence. The data plane treats each output
 	//    frame as the source for one field tick. NTSC presets emit
 	//    "fps=60000/1001"; PAL presets emit "fps=50/1". Empty OutputFpsExpr
@@ -354,15 +350,30 @@ func buildFilterChain(s PipelineSpec) string {
 }
 
 // displayAspectFitScale returns a scale step that sizes the source by its
-// display aspect into a w×h square-pixel box: bound="min" fits inside the box
+// display aspect into a w×h box shown at 4:3: bound="min" fits inside the box
 // (letterbox/pillarbox), bound="max" covers it (zoom; caller crops). Unlike
 // force_original_aspect_ratio, which fits by storage dimensions, `dar`
 // includes the sample aspect ratio (ffmpeg treats an unknown SAR as 1:1).
 // round() rather than trunc() keeps an exact-aspect source from losing a
-// pixel to float error (a 4:3 DVD must fill 640x480, not 638x480).
+// pixel to float error (a 4:3 DVD must fill 720x480, not 718x480).
 func displayAspectFitScale(w, h int, bound string) string {
-	return fmt.Sprintf("scale=w='%s(%d,2*round(%d*dar/2))':h='%s(%d,2*round(%d/dar/2))'",
-		bound, w, h, bound, h, w)
+	return fmt.Sprintf("scale=w='%s(%d,2*round(%d*dar*%d/%d))':h='%s(%d,2*round(%d*%d/dar/%d))'",
+		bound, w, w, visibleDARDen, 2*visibleDARNum,
+		bound, h, h, visibleDARNum, 2*visibleDARDen)
+}
+
+// displaySampleAspect returns the setsar step labelling a w×h picture that is
+// shown at 4:3 (8/9 for 720×480), for later filters that read the aspect.
+func displaySampleAspect(w, h int) string {
+	num, den := h*visibleDARNum, w*visibleDARDen
+	a, b := num, den
+	for b != 0 {
+		a, b = b, a%b
+	}
+	if a == 0 {
+		return "setsar=1"
+	}
+	return fmt.Sprintf("setsar=%d/%d", num/a, den/a)
 }
 
 // interlaceFilter returns the vertical low-pass for an interlaced CRT, or ""
@@ -933,6 +944,7 @@ func BuildCommand(ctx context.Context, s PipelineSpec) *exec.Cmd {
 		if audioOutputEnabled(s) {
 			args = append(args,
 				"-map", audioMap,
+				"-af", audioGapFilter,
 				"-ar", fmt.Sprintf("%d", s.AudioSampleRate),
 				"-ac", fmt.Sprintf("%d", s.AudioChannels),
 				"-f", "s16le",
@@ -962,6 +974,7 @@ func BuildCommand(ctx context.Context, s PipelineSpec) *exec.Cmd {
 		audioMap := audioInputMap(s)
 		args = append(args,
 			"-map", audioMap,
+			"-af", audioGapFilter,
 			"-ar", fmt.Sprintf("%d", s.AudioSampleRate),
 			"-ac", fmt.Sprintf("%d", s.AudioChannels),
 			"-f", "s16le",

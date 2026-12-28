@@ -327,7 +327,10 @@ func (s *Session) overlayText() ffmpeg.VisualizerMetadata {
 
 func (s *Session) display() core.DisplayMetadata {
 	text := s.overlayText()
-	return core.DisplayMetadata{Primary: text.Title, Secondary: text.Artist, Tertiary: text.Album}
+	return core.DisplayMetadata{
+		Primary: text.Title, Secondary: text.Artist, Tertiary: text.Album,
+		SecondaryTag: core.DisplayTagArtist, TertiaryTag: core.DisplayTagAlbum,
+	}
 }
 
 func (s *Session) setTrack(t TrackMeta) {

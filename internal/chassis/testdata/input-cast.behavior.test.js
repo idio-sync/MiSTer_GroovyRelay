@@ -74,7 +74,7 @@ function createHarness() {
   const fileInput = new FakeElement();
   const localFilesBtn = new FakeElement();
   localFilesBtn.disabled = true;
-  localFilesBtn.title = 'Configure Local Files in Settings';
+  localFilesBtn.title = 'Add folders in Setup, Local files';
   const localFilesDrawer = new FakeElement();
   const localFilesCloseBtn = new FakeElement();
   const localFilesSelect = new FakeElement();
@@ -241,4 +241,15 @@ test('receiver local files button toggles lit drawer state closed on second clic
   assert.equal(h.localFilesDrawer.getAttribute('aria-hidden'), 'true');
   assert.equal(h.body.classList.contains('localfiles-open'), false);
   assert.equal(h.localFilesBtn.getAttribute('aria-expanded'), 'false');
+});
+
+test('casting reports progress and the refusal reason to the display', async () => {
+  const h = createHarness();
+  const calls = [];
+  h.window.Chassis.vfd = {
+    pending: (label) => { calls.push(['pending', label]); return (err) => calls.push(['settle', err]); },
+  };
+  await h.castBtn.dispatch('click');
+  await settle();
+  assert.deepEqual(calls, [['pending', undefined], ['settle', 'BAD URL']]);
 });

@@ -110,6 +110,9 @@ type Manager struct {
 	audioDSPPersisted bool
 	outputMuted       bool
 
+	// lastFailure is why the last session died, until another is asked for.
+	lastFailure SessionFailure
+
 	eventLog *eventlog.Log // nilable; nil disables event emission
 
 	// osd is the on-screen display shared by every plane. Nil disables it
@@ -352,6 +355,17 @@ func nlcPackFromConfig(pack string) nlc.Pack {
 	return nlc.PackTiled
 }
 
+func planeFailureReason(err error) FailureReason {
+	switch {
+	case groovynet.IsInitACKTimeout(err):
+		return FailureMisterUnreachable
+	case errors.Is(err, dataplane.ErrNoVideo):
+		return FailureSourceUnplayable
+	default:
+		return FailurePlayback
+	}
+}
+
 func (m *Manager) handlePlaneExit(plane planeRunner, runErr error) {
 	m.logPlaneExit(runErr)
 
@@ -393,6 +407,11 @@ func (m *Manager) handlePlaneExit(plane planeRunner, runErr error) {
 		_ = m.fsm.Transition(EvError)
 		if m.active != nil {
 			reason = "error"
+			m.lastFailure = SessionFailure{
+				Reason: planeFailureReason(runErr),
+				Title:  m.active.req.Title,
+				At:     m.now(),
+			}
 			onStop = m.active.req.OnStop
 			subtitlePath = m.active.req.SubtitlePath
 			m.active = nil
@@ -1023,6 +1042,7 @@ func (m *Manager) startPlaneLocked(req SessionRequest, offsetMs int,
 		OnInit:              m.makeOnInitCallback(req.AdapterRef, m.bridge.Video.Modeline),
 	})
 	m.plane = plane
+	m.lastFailure = SessionFailure{}
 	meter := buildMeterHomeView(req, probe, cropRect, aspectMode, preset, modeline, fieldH, m.bridge.Video.RGBMode, audioRate, audioChans, m.bridge)
 	m.active = &activeSession{
 		req:          req,
@@ -1045,6 +1065,7 @@ func (m *Manager) startPlaneLocked(req SessionRequest, offsetMs int,
 // existing session is preempted and the prior goroutine awaited.
 func (m *Manager) StartSession(req SessionRequest) error {
 	m.mu.Lock()
+	m.lastFailure = SessionFailure{}
 	req = m.normalizeVisualizerRequestLocked(req)
 	m.mu.Unlock()
 	if err := validateSessionRequest(req); err != nil {
@@ -1111,6 +1132,7 @@ func (m *Manager) startSessionIfSessionGuard(req SessionRequest, guard sessionGu
 	m.mu.Lock()
 	matched := m.startGuardMatchesLocked(guard, requireIdle)
 	if matched {
+		m.lastFailure = SessionFailure{}
 		req = m.normalizeVisualizerRequestLocked(req)
 	}
 	m.mu.Unlock()
@@ -1917,6 +1939,7 @@ func (m *Manager) StatusHomeView() StatusHomeView {
 	view.AudioDSP = m.audioDSPRuntime
 	view.AudioDSPEngaged = m.audioDSPRuntime.Engaged()
 	view.AudioDSPPersisted = m.audioDSPPersisted
+	view.LastFailure = m.lastFailure
 	if m.active != nil {
 		view.MediaKind = NormalizeMediaKind(m.active.req.MediaKind)
 		view.Title = m.active.req.Title

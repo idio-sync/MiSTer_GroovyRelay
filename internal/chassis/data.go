@@ -3,6 +3,7 @@ package chassis
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -69,6 +70,9 @@ type VFDData struct {
 	QueueTotal   int
 	SystemTime   string
 	Uptime       string
+	// Legends lists the lit words above the rows, space-separated:
+	// title, artist, album, date, index, or text for a bridge message.
+	Legends string
 }
 
 const (
@@ -532,11 +536,8 @@ func formatHistoryAge(now, lastPlayed time.Time) string {
 type SettingsData struct {
 	Open                          bool
 	Bridge                        config.BridgeConfig
+	Running                       config.BridgeConfig // what the bridge started with; Bridge is what is on disk
 	Errors                        map[string]string
-	AdapterCount                  int
-	SourceAdapterCount            int                    // Sources tab badge: AdapterCount minus the Streams catalog (own tab)
-	CatalogProviderCount          int                    // existing tab badge count from StreamsCatalogViewer
-	CatalogPaneProviderCount      int                    // 4C — len(CatalogProviders)
 	CatalogProviders              []CatalogProviderState // 4C
 	CatalogChannelCount           int                    // 4C — sum across CatalogProviders
 	DirectStreamHLSBufferDisabled bool                   // 4C — true iff every Live provider has hls_buffer_disabled
@@ -557,9 +558,9 @@ type SettingsData struct {
 // for adapters that expose a link/pairing flow (Plex, Jellyfin).
 type AdapterPaneData struct {
 	Name      string
-	Hint      string
 	Fields    []adapters.FieldDef
 	Values    map[string]any
+	Running   map[string]any // Values as they were when the bridge started
 	Providers []AdapterProviderRow
 	Linkable  bool     // 4E — render the Account sub-section for this pane
 	LinkView  LinkView // 4E — valid only when Linkable is true
@@ -584,46 +585,13 @@ type AdapterProviderRow struct {
 	CatalogRefreshHours int
 }
 
-// buildSettingsData composes the chassis-rendered settings drawer state
-// from a bridge config, the adapter registry, the streams catalog
-// viewer, and an optional CatalogSettingsManager. AUX is excluded from
-// AdapterCount: it is a hardware-button surface, not a configurable
-// adapter in the Settings UI sense.
-func buildSettingsData(
-	bridge config.BridgeConfig,
-	registry *adapters.Registry,
-	catalog adapters.StreamsCatalogViewer,
-	catalogManager CatalogSettingsManager,
-) SettingsData {
-	adapterCount := 0
-	sourceCount := 0
-	if registry != nil {
-		for _, a := range registry.List() {
-			if a.Name() == "aux" {
-				continue
-			}
-			adapterCount++
-			// Streams renders on its own tab beside the channel providers.
-			if a.Name() != "streams" {
-				sourceCount++
-			}
-		}
-	}
-	catalogProviderCount := 0
-	if catalog != nil {
-		catalogProviderCount = len(catalog.Catalog())
-	}
-	out := SettingsData{
-		Bridge:               bridge,
-		Errors:               map[string]string{},
-		AdapterCount:         adapterCount,
-		SourceAdapterCount:   sourceCount,
-		CatalogProviderCount: catalogProviderCount,
-	}
+// buildSettingsData composes the setup screen's state from a bridge config
+// and an optional CatalogSettingsManager.
+func buildSettingsData(bridge config.BridgeConfig, catalogManager CatalogSettingsManager) SettingsData {
+	out := SettingsData{Bridge: bridge, Errors: map[string]string{}}
 	if catalogManager != nil {
 		providers := catalogManager.Providers()
 		out.CatalogProviders = providers
-		out.CatalogPaneProviderCount = len(providers)
 		channelTotal := 0
 		liveCount := 0
 		liveDisabledCount := 0
@@ -770,6 +738,24 @@ func buildCatalogData(cat []adapters.CatalogProvider, presets [12]adapters.Prese
 	return data
 }
 
+// settingsAdapterNames are the adapters with a settings pane.
+var settingsAdapterNames = []string{"dlna", "spotify", "airplay", "torrent", "streams", "plex", "jellyfin", "url", "localfiles"}
+
+// adapterValues reads every adapter's current settings. New calls it once at
+// startup: a later difference is a change still waiting for a restart.
+func adapterValues(saver AdapterSettingsSaver) map[string]map[string]any {
+	if saver == nil {
+		return nil
+	}
+	out := map[string]map[string]any{}
+	for _, name := range settingsAdapterNames {
+		if values, ok := saver.Current(name); ok {
+			out[name] = maps.Clone(values)
+		}
+	}
+	return out
+}
+
 // settingsDataFromConfig reads the bridge config from the BridgeSettingsSaver
 // when wired (production), or falls back to startup cfg.Bridge for offline
 // tests / nil-saver render paths. It is the single production entry point for
@@ -782,7 +768,8 @@ func settingsDataFromConfig(cfg Config) SettingsData {
 	if cfg.BridgeSaver != nil {
 		bridge = cfg.BridgeSaver.Current()
 	}
-	data := buildSettingsData(bridge, cfg.Registry, cfg.StreamsCatalogViewer, cfg.CatalogManager)
+	data := buildSettingsData(bridge, cfg.CatalogManager)
+	data.Running = cfg.Bridge
 	if !cfg.StartedAt.IsZero() {
 		data.BootStamp = cfg.StartedAt.UnixNano()
 	}
@@ -791,23 +778,22 @@ func settingsDataFromConfig(cfg Config) SettingsData {
 	// so 4A/4B/4C configs (no saver wired) leave data.Adapters nil, preserving
 	// the prior package-builder behavior exactly.
 	if saver := cfg.AdapterSettingsSaver; saver != nil {
-		for _, name := range []string{"dlna", "spotify", "airplay", "torrent", "streams", "plex", "jellyfin", "url", "localfiles"} {
+		for _, name := range settingsAdapterNames {
 			fields, ok := saver.Fields(name)
 			if !ok {
 				continue
 			}
 			values, _ := saver.Current(name)
 			pane := AdapterPaneData{
-				Name:   name,
-				Hint:   buildAdapterHint(cfg, name, values),
-				Fields: fields,
-				Values: values,
+				Name:    name,
+				Fields:  fields,
+				Values:  values,
+				Running: cfg.runningAdapterValues[name],
 			}
 			if name == "streams" {
 				pane.Providers = buildStreamsProviderRows(cfg)
 			}
 			if name == "url" {
-				pane.Hint = "PASTE-IN"
 				if he := cfg.AdapterHostEditor; he != nil {
 					if hosts, ok := he.Hosts("url"); ok {
 						pane.HasHostEditor = true
@@ -823,7 +809,6 @@ func settingsDataFromConfig(cfg Config) SettingsData {
 				}
 			}
 			if name == "localfiles" {
-				pane.Hint = "LOCAL DISK"
 				if le := cfg.LocalFilesLibraryEditor; le != nil {
 					pane.HasLibraryEditor = true
 					pane.Libraries = le.Libraries()
@@ -849,44 +834,6 @@ func settingsDataFromConfig(cfg Config) SettingsData {
 // single-entry-point intent and existing test callers.
 func (s *Server) buildSettingsData() SettingsData {
 	return settingsDataFromConfig(s.cfg)
-}
-
-// buildAdapterHint returns the section-header subtitle for each adapter pane.
-// DLNA, plex, and jellyfin reflect the enabled state (LISTENING/DISABLED),
-// torrent is a static protocol tag, and streams sums provider channel counts
-// from CatalogManager. Returns "" for any unknown adapter name
-// (forward-compatible).
-func buildAdapterHint(cfg Config, name string, values map[string]any) string {
-	switch name {
-	case "dlna":
-		if v, _ := values["enabled"].(bool); v {
-			return "PUSH · LISTENING"
-		}
-		return "PUSH · DISABLED"
-	case "torrent":
-		return "PASTE-IN · BT"
-	case "streams":
-		n := 0
-		if cfg.CatalogManager != nil {
-			for _, p := range cfg.CatalogManager.Providers() {
-				n += p.ChannelCount
-			}
-		}
-		return fmt.Sprintf("PULL · %d CHANNELS", n)
-	case "localfiles":
-		return "LOCAL DISK"
-	case "plex":
-		if v, _ := values["enabled"].(bool); v {
-			return "CAST · LISTENING"
-		}
-		return "CAST · DISABLED"
-	case "jellyfin", "spotify", "airplay":
-		if v, _ := values["enabled"].(bool); v {
-			return "CAST · LISTENING"
-		}
-		return "CAST · DISABLED"
-	}
-	return ""
 }
 
 // buildStreamsProviderRows projects 4C's CatalogManager.Providers()
@@ -920,7 +867,7 @@ func idleSnapshot(cfg Config, now time.Time) ReceiverPageData {
 		VFD: VFDData{
 			State:        string(StateIdle),
 			Primary:      "STANDBY",
-			Secondary:    "MISTER LINK OK · 4MS · 12 PRESETS · 90 CHANNELS · PASTE URL OR PICK PRESET",
+			Legends:      vfdLegendText,
 			QueueCurrent: 0,
 			QueueTotal:   0,
 			SystemTime:   fmt.Sprintf("%02d:%02d", now.Hour(), now.Minute()),
@@ -934,6 +881,7 @@ func idleSnapshot(cfg Config, now time.Time) ReceiverPageData {
 				{Label: "DLNA"},
 				{Label: "SPOTIFY"},
 				{Label: "AIRPLAY"},
+				{Label: "INPUT"}, // links, torrents and local files: the INPUT row
 				{Label: "AUX", Action: SourceActionAUXStart},
 			},
 		},
@@ -995,13 +943,13 @@ func idleSnapshot(cfg Config, now time.Time) ReceiverPageData {
 			ActiveMode: defaultVisualizerMode(cfg),
 			Buttons: []VisualizerButton{
 				{Mode: config.VisualizerModeRetroAnalyzer, Label: "ANALYZER", IconKind: "analyzer"},
-				{Mode: config.VisualizerModeOscilloscopeWave, Label: "OSCILLOSCOPE", IconKind: "wave"},
-				{Mode: config.VisualizerModeStereoScope, Label: "STEREO SCOPE", IconKind: "scope"},
-				{Mode: config.VisualizerModeVUCabinet, Label: "VU CABINET", IconKind: "scope"},
+				{Mode: config.VisualizerModeOscilloscopeWave, Label: "OSCILLOSCOPE", IconKind: "oscilloscope"},
+				{Mode: config.VisualizerModeStereoScope, Label: "STEREO SCOPE", IconKind: "stereo-scope"},
+				{Mode: config.VisualizerModeVUCabinet, Label: "VU CABINET", IconKind: "vu-cabinet"},
 				{Mode: config.VisualizerModeSpectrumWaterfall, Label: "WATERFALL", IconKind: "waterfall"},
-				{Mode: config.VisualizerModeRasterPulse, Label: "RASTER PULSE", IconKind: "wave"},
-				{Mode: config.VisualizerModeCoverVU, Label: "COVER VU", IconKind: "scope"},
-				{Mode: config.VisualizerModeCoverSpectrum, Label: "COVER SPECTRUM", IconKind: "analyzer"},
+				{Mode: config.VisualizerModeRasterPulse, Label: "RASTER PULSE", IconKind: "raster-pulse"},
+				{Mode: config.VisualizerModeCoverVU, Label: "COVER VU", IconKind: "cover-vu"},
+				{Mode: config.VisualizerModeCoverSpectrum, Label: "COVER SPECTRUM", IconKind: "cover-spectrum"},
 			},
 		},
 		Input:    inputDataFromConfig(cfg),
@@ -1013,12 +961,36 @@ func idleSnapshot(cfg Config, now time.Time) ReceiverPageData {
 	// Bridge catalog count to PresetsData so the preset-bank template
 	// can render "Browse full catalog (N)" without a template wrapper.
 	base.Presets.CatalogTotalChannels = base.Catalog.TotalChannels
+	base.VFD.Secondary = idleSecondary(base.Presets.filled(), base.Catalog.TotalChannels)
 	return base
+}
+
+// idleSecondary is the standby line under STANDBY: what is there to play,
+// and how to start it. It states only counts the bridge actually holds.
+func idleSecondary(presets, channels int) string {
+	var parts []string
+	hint := "PASTE URL TO CAST"
+	if channels > 0 {
+		parts = append(parts, countLabel(channels, "CHANNEL"))
+		hint = "PASTE URL OR PICK CHANNEL"
+	}
+	if presets > 0 {
+		parts = append([]string{countLabel(presets, "PRESET")}, parts...)
+		hint = "PASTE URL OR PICK PRESET"
+	}
+	return strings.Join(append(parts, hint), " · ")
+}
+
+func countLabel(n int, noun string) string {
+	if n != 1 {
+		noun += "S"
+	}
+	return fmt.Sprintf("%d %s", n, noun)
 }
 
 func localFilesStatusLED(reg *adapters.Registry) StatusLEDData {
 	led := StatusLEDData{
-		Label:     "LF",
+		Label:     "FILES",
 		AriaLabel: "Local Files adapter not registered",
 		Title:     "Local Files adapter not registered",
 	}
@@ -1092,6 +1064,17 @@ func idleCatalogData(cfg Config) CatalogData {
 	)
 }
 
+// filled counts the memory slots that hold a preset.
+func (p PresetsData) filled() int {
+	n := 0
+	for _, slot := range p.Slots {
+		if slot.Filled {
+			n++
+		}
+	}
+	return n
+}
+
 // buildPresetsData hydrates a PresetsData from a PresetViewer (or an
 // empty/numbered view when viewer is nil). When activeProviderID and
 // activeChannelID are non-empty, the matching slot's Lit is set.
@@ -1101,8 +1084,8 @@ func buildPresetsData(viewer adapters.PresetViewer, activeProviderID, activeChan
 		data.Slots[i] = PresetSlot{Slot: i + 1}
 	}
 	if viewer == nil {
-		data.ModeLabel = "Memory · 0 / 12 slots"
-		data.Count = "★ 0"
+		data.ModeLabel = "Memory"
+		data.Count = "★ 0 / 12"
 		return data
 	}
 	entries := viewer.Presets()
@@ -1125,8 +1108,11 @@ func buildPresetsData(viewer adapters.PresetViewer, activeProviderID, activeChan
 		}
 		data.Slots[i] = slot
 	}
-	data.ModeLabel = fmt.Sprintf("Memory · drag to reorder · %d / 12", filled)
-	data.Count = fmt.Sprintf("★ %d", filled)
+	data.ModeLabel = "Memory · drag to reorder"
+	if filled == 0 {
+		data.ModeLabel = "Memory"
+	}
+	data.Count = fmt.Sprintf("★ %d / 12", filled)
 	return data
 }
 
@@ -1158,18 +1144,19 @@ func parseAdapterRefSource(ref string) string {
 	if colon <= 0 {
 		return ""
 	}
-	switch ref[:colon] {
-	case "streams", "plex", "jellyfin", "dlna", "spotify", "airplay":
-		return ref[:colon]
-	}
-	return ""
+	return normalizeSourceID(ref[:colon])
 }
 
+// normalizeSourceID maps a session source or adapter name to the lamp that
+// stands for it, or "" when none does. Links, torrents and local files are
+// all started from the INPUT row and share its lamp.
 func normalizeSourceID(source string) string {
 	id := strings.ToLower(strings.TrimSpace(source))
 	switch id {
 	case "streams", "plex", "jellyfin", "dlna", "spotify", "airplay":
 		return id
+	case "url", "torrent", "localfiles":
+		return "input"
 	}
 	return ""
 }
@@ -1193,6 +1180,7 @@ func applySourceLampState(base *ReceiverPageData, viewers []adapters.SourceAvail
 	}
 	castingSource := activeSourceID(source, adapterRef)
 	configured := map[string]bool{}
+	ready := map[string]bool{}
 	issues := map[string]adapters.Status{}
 	for _, v := range viewers {
 		if v == nil {
@@ -1202,12 +1190,17 @@ func applySourceLampState(base *ReceiverPageData, viewers []adapters.SourceAvail
 		if id == "" {
 			continue
 		}
-		configured[id] = v.Configured()
+		if v.Configured() {
+			configured[id] = true
+		}
 		if statusViewer, ok := v.(interface{ Status() adapters.Status }); ok {
-			st := statusViewer.Status()
-			if st.State == adapters.StateError {
+			if st := statusViewer.Status(); st.State == adapters.StateError {
 				issues[id] = st
+				continue
 			}
+		}
+		if v.Configured() {
+			ready[id] = true
 		}
 	}
 	for i := range base.Source.Buttons {
@@ -1219,7 +1212,8 @@ func applySourceLampState(base *ReceiverPageData, viewers []adapters.SourceAvail
 		id := strings.ToLower(b.Label)
 		b.Configured = configured[id]
 		b.Casting = id == castingSource && id != ""
-		if st, ok := issues[id]; ok {
+		// Adapters that share a lamp: it shows a fault only when none works.
+		if st, ok := issues[id]; ok && !ready[id] {
 			b.Issue = true
 			// Backstop: LastError reaches title/aria-label and SSE frames.
 			b.LastError = adapters.RedactErrorText(st.LastError)

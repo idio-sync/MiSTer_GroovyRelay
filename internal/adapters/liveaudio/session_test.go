@@ -319,7 +319,10 @@ func TestSessionTrackUpdatesTextAndVFDWithoutRestart(t *testing.T) {
 	if got := readText(t, dir, ffmpeg.VisualizerAlbumFile); got != "POWER, CORRUPTION & LIES" {
 		t.Fatalf("album = %q", got)
 	}
-	want := core.DisplayMetadata{Primary: "Blue Monday", Secondary: "New Order", Tertiary: "Power, Corruption & Lies"}
+	want := core.DisplayMetadata{
+		Primary: "Blue Monday", Secondary: "New Order", Tertiary: "Power, Corruption & Lies",
+		SecondaryTag: core.DisplayTagArtist, TertiaryTag: core.DisplayTagAlbum,
+	}
 	if len(nowPlay) != 1 || nowPlay[0] != want {
 		t.Fatalf("now playing updates = %+v, want [%+v]", nowPlay, want)
 	}

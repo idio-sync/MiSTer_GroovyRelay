@@ -560,3 +560,15 @@ test('rebuild reapplies cached preset stars and tuned state to rebuilt templates
   assert.equal(star.textContent, '★');
   assert.equal(star.title, 'In preset 07');
 });
+
+test('the open catalog title names the provider without its badge and count', () => {
+  const h = createHarness();
+  const mode = h.document.getElementById('preset-mode-label');
+  h.document.getElementById('browse-toggle').listeners.get('click').forEach((fn) => fn({}));
+  h.cb.rebuild({
+    providers: [provider('user:keep', [group('g', 'Shows', [channel('a', 'A'), channel('b', 'B')])])],
+  });
+  assert.equal(mode.textContent, 'Catalog · Mix · Shows · 2 channels');
+  h.cb.rebuild({ providers: [provider('user:keep', [group('g', 'Shows', [channel('a', 'A')])])] });
+  assert.equal(mode.textContent, 'Catalog · Mix · Shows · 1 channel');
+});

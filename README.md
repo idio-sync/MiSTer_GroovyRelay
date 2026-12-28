@@ -65,7 +65,7 @@ Host networking is required for Plex discovery. For macvlan/ipvlan networking, h
 | Jellyfin | Jellyfin cast picker | On after linking | Link through the settings UI. |
 | URL | Cast drawer or browser extension | On | Direct media and `yt-dlp` pages. See [docs/url-adapter.md](docs/url-adapter.md) and the [Firefox extension](extension/firefox/README.md). |
 | Streams | Bundled catalog | On | Toonami Aftermath and other channels. |
-| Local Files | Settings drawer | Off | Cast from named on-disk libraries. See [docs/install.md](docs/install.md#local-files). |
+| Local Files | Setup → Local files | Off | Cast from named on-disk libraries. See [docs/install.md](docs/install.md#local-files). |
 | Torrent | Cast drawer | Off | Requires explicit traffic acknowledgement. See [docs/torrent.md](docs/torrent.md). |
 | DLNA / UPnP | DLNA controller | Off | Unauthenticated LAN control. See [docs/dlna.md](docs/dlna.md). |
 | Spotify Connect | Spotify device picker | Off | Premium required. See [docs/music.md](docs/music.md#spotify-connect). |
@@ -75,9 +75,9 @@ Host networking is required for Plex discovery. For macvlan/ipvlan networking, h
 ## CRT setup
 
 - **Output mode:** 480i by default; 240p and PAL modes are available.
-- **Field order:** if the picture shimmers, flip `interlace_field_order` in Settings; it applies live.
+- **Field order:** if the picture shimmers, change **Field order** in Setup → Picture; it applies live.
 - **Flicker filter:** if subtitles or thin lines flicker on 480i, set it to `full`.
-- **Picture size and position:** press **Calibrate on CRT** in Settings → Video & Audio and adjust until the test pattern's border shows on all four edges.
+- **Picture size and position:** press **Calibrate on CRT** in Setup → Picture and adjust until the test pattern's border shows on all four edges.
 - **On-screen display:** volume, channel, and transport overlays are on by default, with an optional clock.
 
 Details: [docs/picture.md](docs/picture.md). For the GroovyNLC core and the frame codec setting, see [docs/groovynlc.md](docs/groovynlc.md). Every setting is listed in [docs/configuration.md](docs/configuration.md).
@@ -89,11 +89,11 @@ Details: [docs/picture.md](docs/picture.md). For the GroovyNLC core and the fram
 | Target missing from Plex | `--network=host`, multicast, server link, bridge logs | [Operations](docs/operations.md#general-troubleshooting) |
 | Cast target duplicates another Plex target | Run the bridge from a different IP than the Plex server | [Operations](docs/operations.md#general-troubleshooting) |
 | No video on CRT | MiSTer is running Groovy_MiSTer and listening on `mister_port` | [Operations](docs/operations.md#general-troubleshooting) |
-| Lower part of the picture tears or flashes | Container pinned only to isolated cores (Unraid `isolcpus`) or to one core; the bridge warns in Settings → System. Remove the pinning or pin to non-isolated cores | [Operations](docs/operations.md#cpu-pinning-and-isolated-cores-unraid) |
+| Lower part of the picture tears or flashes | Container pinned only to isolated cores (Unraid `isolcpus`) or to one core; the bridge warns in Setup → System. Remove the pinning or pin to non-isolated cores | [Operations](docs/operations.md#cpu-pinning-and-isolated-cores-unraid) |
 | Occasional single-frame hitch on a busy host | Other containers crowd out the bridge. Add `--cpu-shares=8192` (Unraid: **Extra Parameters**) so it wins CPU under contention | [Operations](docs/operations.md#cpu-contention-under-docker) |
-| Picture freezes while audio keeps playing | Turn off **Delta-LZ4** (Settings → Video & Audio) and restart the cast | [Operations](docs/operations.md#experimental-adaptive-delta-lz4-blits) |
+| Picture freezes while audio keeps playing | Turn off **Delta-LZ4** (Setup → MiSTer) and restart the cast | [Operations](docs/operations.md#experimental-adaptive-delta-lz4-blits) |
 | Audio drift or constant motion glitches | Host CPU contention | [Operations](docs/operations.md#cpu-contention-under-docker) |
-| Field shimmer | Flip `interlace_field_order` | Settings UI |
+| Field shimmer | Change **Field order** | Setup → Picture |
 | Picture edges cut off, or picture off-centre | Calibrate on CRT | [Picture setup](docs/picture.md) |
 | Plex reports target offline after cast | Fixed `source_port` and no port conflict | [Operations](docs/operations.md#general-troubleshooting) |
 | DLNA renderer missing or uncontrollable | `bridge.host_ip`, UDP 1900, trusted LAN only | [DLNA adapter](docs/dlna.md) |

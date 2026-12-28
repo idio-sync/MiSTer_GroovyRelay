@@ -30,7 +30,7 @@ The FPGA reconstructs the field by adding the previous framebuffer bytes back to
 
 When enabled, the bridge emits 13-byte BLITs alongside the standard 12-byte LZ4 path, choosing the delta variant only when it is at least 5 percent smaller (the upstream Groovy_MiSTer reference threshold).
 
-It is **off by default**. Turn on **Delta-LZ4** in Settings → Video & Audio, set `delta_lz4_enabled = true` under `[bridge.video]`, or override either with `GROOVY_DELTA_LZ4=1` (or `=0`) on the bridge process. It only applies when `codec` resolves to LZ4. Configs generated before delta became opt-in contain `delta_lz4_enabled = true` and keep it until changed.
+It is **off by default**. Turn on **Delta-LZ4** in Setup → MiSTer, set `delta_lz4_enabled = true` under `[bridge.video]`, or override either with `GROOVY_DELTA_LZ4=1` (or `=0`) on the bridge process. It only applies when `codec` resolves to LZ4. Configs generated before delta became opt-in contain `delta_lz4_enabled = true` and keep it until changed.
 
 **Known issue: the picture can freeze.** On a real Groovy core, a delta stream froze the picture (audio kept playing) after a burst of MiSTer frame skips, and it stayed frozen through the periodic full-field resyncs below until the cast restarted with delta off. The bridge kept sending and the MiSTer kept acknowledging every field, so nothing in the bridge log flags it beyond the `vga_frameskip` warnings before it. If you see this, turn delta-LZ4 off.
 
@@ -101,7 +101,7 @@ On Unraid, add `--cpu-shares=8192` to the container's **Extra Parameters**. To t
 
 Do not pin the container only to isolated cores (`isolcpus`, which Unraid sets from its CPU Pinning page for VMs). Linux never moves threads between isolated cores, so every bridge and FFmpeg thread stays on one of them however many you pin. Field sends then stall behind FFmpeg, and the MiSTer shows the lower part of the picture tearing or flashing. Pinning to a single core has the same effect.
 
-The bridge detects both cases at startup, logs a warning, and repeats it at the top of Settings → System. To fix it, remove the container's CPU pinning or pin it to cores that are not isolated (check `/sys/devices/system/cpu/isolated` on the host).
+The bridge detects both cases at startup, logs a warning, and repeats it at the top of Setup → System. To fix it, remove the container's CPU pinning or pin it to cores that are not isolated (check `/sys/devices/system/cpu/isolated` on the host).
 
 ## General troubleshooting
 

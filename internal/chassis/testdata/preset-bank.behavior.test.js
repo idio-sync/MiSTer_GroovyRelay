@@ -98,10 +98,10 @@ function createHarness() {
     bank.appendChild(createSlot(i));
   }
   const modeLabel = new FakeElement();
-  modeLabel.textContent = 'Memory · 0 / 12 slots';
+  modeLabel.textContent = 'Memory';
   modeLabel.dataset.closedText = modeLabel.textContent;
   const count = new FakeElement();
-  count.textContent = '★ 0';
+  count.textContent = '★ 0 / 12';
   const handlers = new Map();
 
   const document = {
@@ -165,7 +165,7 @@ test('presets event refreshes preset count and closed mode label', () => {
 
   h.emitPresets(slots);
 
-  assert.equal(h.count.textContent, '★ 2');
-  assert.equal(h.modeLabel.textContent, 'Memory · drag to reorder · 2 / 12');
-  assert.equal(h.modeLabel.dataset.closedText, 'Memory · drag to reorder · 2 / 12');
+  assert.equal(h.count.textContent, '★ 2 / 12');
+  assert.equal(h.modeLabel.textContent, 'Memory · drag to reorder');
+  assert.equal(h.modeLabel.dataset.closedText, 'Memory · drag to reorder');
 });

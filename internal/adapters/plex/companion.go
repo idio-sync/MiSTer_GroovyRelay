@@ -434,9 +434,11 @@ func (c *Companion) musicSessionRequestForPlay(p PlayMediaRequest, md MusicMetad
 		Title:        title,
 		Capabilities: core.Capabilities{CanSeek: true, CanPause: true},
 		DisplayMetadata: core.DisplayMetadata{
-			Primary:   title,
-			Secondary: md.Artist,
-			Tertiary:  md.Album,
+			Primary:      title,
+			Secondary:    md.Artist,
+			Tertiary:     md.Album,
+			SecondaryTag: core.DisplayTagArtist,
+			TertiaryTag:  core.DisplayTagAlbum,
 		},
 		Visualizer: core.VisualizerRequest{
 			Enabled: true,

@@ -36,8 +36,8 @@ func TestBuildFilterChain_FullPictureAreaLeavesChainUnchanged(t *testing.T) {
 	if got := buildFilterChain(full); got != base {
 		t.Fatalf("full-raster picture area changed the chain:\n got %s\nwant %s", got, base)
 	}
-	if strings.Contains(base, "pad=w=720") {
-		t.Fatalf("default chain must not pad the output raster: %s", base)
+	if got := strings.Count(base, "pad="); got != 1 {
+		t.Fatalf("default chain has %d pads, want only the letterbox: %s", got, base)
 	}
 }
 
@@ -48,16 +48,16 @@ func TestBuildFilterChain_ShrunkPictureScalesOnceThenPads(t *testing.T) {
 	spec.InterlaceFilter = "light"
 	chain := buildFilterChain(spec)
 	assertInOrder(t, chain,
-		"pad=w=640:h=480", // letterbox in the logical canvas
-		"scale=w=648:h=432",
+		"scale=w='min(648,",
+		"pad=w=648:h=432", // letterbox inside the picture area
 		"subtitles=",
 		"pad=w=720:h=480:x=40:y=24:color=black",
 		"convolution=",
 		"format=bgr24",
 		"fps=",
 	)
-	if strings.Contains(chain, "scale=w=720:h=480") {
-		t.Fatalf("shrunk picture must not also stretch to the full raster: %s", chain)
+	if got := strings.Count(chain, "scale="); got != 1 {
+		t.Fatalf("picture is resampled %d times, want once: %s", got, chain)
 	}
 	if strings.Contains(chain, "crop=") {
 		t.Fatalf("an on-raster picture needs no crop: %s", chain)

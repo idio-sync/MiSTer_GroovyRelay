@@ -38,7 +38,7 @@
           <span class="grp">
             <span class="key">DROPS</span>
             <span class="seg-display"><span class="seg-ghost" aria-hidden="true">88.8</span><span class="seg-text" data-meter-drops>{{.SourceStrip.Drops}}</span></span>
-            <span style="font:600 9px 'Inter',sans-serif;letter-spacing:0.2em;color:var(--vfd-faded);text-shadow:none;">%</span>
+            <span style="font:600 9px 'Inter',sans-serif;letter-spacing:0.2em;color:var(--vfd-caption);text-shadow:none;">%</span>
           </span>
         </div>
       </div>
@@ -81,14 +81,14 @@
             <div class="aux-screen">
               <canvas id="throughput-canvas" width="220" height="120" role="img" aria-labelledby="throughput-lbl">Network throughput graph</canvas>
             </div>
-            <span class="aux-lbl" id="throughput-lbl">NET &middot; {{.MidRow.ThroughputMBs}} MB/S</span>
+            <span class="aux-lbl" id="throughput-lbl">NET &middot; 30 S</span>
           </div>
           <div class="stat"><div class="v seg-display"><span class="seg-ghost" aria-hidden="true">88.8</span><span class="seg-text" data-meter-ack>{{.MidRow.MSAck}}</span></div><div class="k seg-display"><span class="seg-ghost" aria-hidden="true">~~~~~~</span><span class="seg-text">MS ACK</span></div></div>
-          <div class="ack-wrap aux-scope" title="ACK latency &middot; last 128 frames">
+          <div class="ack-wrap aux-scope" title="ACK latency &middot; last 64 seconds">
             <div class="aux-screen">
               <canvas id="ack-canvas" width="220" height="120" role="img" aria-labelledby="ack-lbl">ACK latency graph</canvas>
             </div>
-            <span class="aux-lbl" id="ack-lbl">ACK &middot; {{.MidRow.MSAck}} MS</span>
+            <span class="aux-lbl" id="ack-lbl">ACK &middot; 64 S</span>
           </div>
         </div>
       </div>

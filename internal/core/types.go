@@ -70,7 +70,22 @@ type DisplayMetadata struct {
 	Primary   string // headline row (biggest)
 	Secondary string // attribution row
 	Tertiary  string // detail row (dim)
+
+	// What the second and third rows hold, when a legend on the display
+	// names it. Empty for anything else (a provider, an episode title).
+	SecondaryTag DisplayTag
+	TertiaryTag  DisplayTag
 }
+
+// DisplayTag names the kind of text in a display row.
+type DisplayTag string
+
+const (
+	DisplayTagArtist DisplayTag = "artist"
+	DisplayTagAlbum  DisplayTag = "album"
+	DisplayTagDate   DisplayTag = "date"
+	DisplayTagIndex  DisplayTag = "index" // season and episode number
+)
 
 type VisualizerRequest struct {
 	Enabled  bool
@@ -265,6 +280,24 @@ type SessionStatus struct {
 	Generation uint64
 }
 
+// FailureReason classifies why a session ended in error, coarsely enough
+// for a UI to pick a message; the full error is in the log.
+type FailureReason string
+
+const (
+	FailureMisterUnreachable FailureReason = "mister-unreachable" // no INIT ACK
+	FailureSourceUnplayable  FailureReason = "source-unplayable"  // ffmpeg produced no video
+	FailurePlayback          FailureReason = "playback"           // anything else
+)
+
+// SessionFailure describes the last session that ended in error. The zero
+// value means none, or that another session has been asked for since.
+type SessionFailure struct {
+	Reason FailureReason
+	Title  string
+	At     time.Time
+}
+
 // StatusHomeView is the aggregated read-only view consumed by the
 // status home and diagnostics pages. Built once per request from
 // current state; no caching. See docs/specs/2026-05-08-ui-redesign-pr2-design.md §S3.
@@ -290,6 +323,7 @@ type StatusHomeView struct {
 	AudioDSP          config.AudioDSP // live tone/EQ params (runtime snapshot)
 	AudioDSPEngaged   bool            // shaping active → status-bar EQ LED
 	AudioDSPPersisted bool            // false while a preview runs ahead of disk
+	LastFailure       SessionFailure  // zero unless the last session ended in error
 }
 
 type MeterHomeView struct {

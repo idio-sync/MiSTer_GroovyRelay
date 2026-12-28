@@ -6,7 +6,13 @@
     <div class="vfd-state {{if eq .State "live"}}vfd-state--live{{else}}vfd-state--idle{{end}}">
       <div class="vfd-metadata-zone">
         <div class="vfd-legend-rail" aria-hidden="true">
-          <span class="on">TITLE</span><span>ARTIST</span><span>ALBUM</span><span>DATE</span><span>INDEX</span><span>TEXT</span>
+          {{- /* Each legend lights for the row that holds it: INDEX is an
+                 episode number, TEXT a message from the bridge. Kept in
+                 step by vfd-live.js. */ -}}
+          {{- $lit := fields .Legends -}}
+          {{- range list "title" "artist" "album" "date" "index" "text" -}}
+          <span data-vfd-legend="{{.}}"{{if hasString $lit .}} class="on"{{end}}>{{upper .}}</span>
+          {{- end }}
         </div>
         <div class="vfd-tier-stack">
         <div class="vfd-row tier-primary seg-display{{if not .Primary}} is-empty{{end}}"><span class="seg-ghost" aria-hidden="true">~~~~~~~</span><span class="seg-text" data-vfd-primary>{{.Primary}}</span></div>

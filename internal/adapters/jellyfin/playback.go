@@ -399,17 +399,22 @@ func jellyfinDisplayMetadata(info PlaybackInfoResult) core.DisplayMetadata {
 			primary = info.Title
 		}
 		return core.DisplayMetadata{
-			Primary:   primary,
-			Secondary: info.Title,
-			Tertiary:  adapters.FormatSeasonEpisode(info.Season, info.Episode, info.Year),
+			Primary:     primary,
+			Secondary:   info.Title,
+			Tertiary:    adapters.FormatSeasonEpisode(info.Season, info.Episode, info.Year),
+			TertiaryTag: adapters.SeasonEpisodeTag(info.Season, info.Episode),
 		}
 	case strings.EqualFold(info.ItemType, "Movie"):
 		return core.DisplayMetadata{
-			Primary:   info.Title,
-			Secondary: adapters.FormatSeasonEpisode(0, 0, info.Year),
+			Primary:      info.Title,
+			Secondary:    adapters.FormatSeasonEpisode(0, 0, info.Year),
+			SecondaryTag: core.DisplayTagDate,
 		}
 	case info.MediaKind == core.MediaKindMusic || strings.EqualFold(info.ItemType, "Audio"):
-		return core.DisplayMetadata{Primary: info.Title, Secondary: info.Artist, Tertiary: info.Album}
+		return core.DisplayMetadata{
+			Primary: info.Title, Secondary: info.Artist, Tertiary: info.Album,
+			SecondaryTag: core.DisplayTagArtist, TertiaryTag: core.DisplayTagAlbum,
+		}
 	default:
 		return core.DisplayMetadata{Primary: info.Title}
 	}

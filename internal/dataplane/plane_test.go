@@ -1817,7 +1817,7 @@ func TestPlane_RunReportsProcessExitDuringPrebufferAsError(t *testing.T) {
 		if err == nil {
 			t.Fatal("Plane.Run() = nil, want startup error")
 		}
-		if !strings.Contains(err.Error(), "ffmpeg exited during prebuffer") {
+		if !errors.Is(err, ErrNoVideo) || !strings.Contains(err.Error(), "ffmpeg exited during prebuffer") {
 			t.Fatalf("Plane.Run() error = %v, want ffmpeg prebuffer exit", err)
 		}
 	case <-time.After(time.Second):
@@ -1879,7 +1879,7 @@ func TestPlane_RunReportsVideoEOFDuringPrebufferAsError(t *testing.T) {
 		if err == nil {
 			t.Fatal("Plane.Run() = nil, want startup error")
 		}
-		if !strings.Contains(err.Error(), "video pipe closed during prebuffer") {
+		if !errors.Is(err, ErrNoVideo) || !strings.Contains(err.Error(), "video pipe closed during prebuffer") {
 			t.Fatalf("Plane.Run() error = %v, want video prebuffer EOF", err)
 		}
 	case <-time.After(time.Second):
@@ -2559,7 +2559,8 @@ func TestPlane_TelemetryRaceFree(t *testing.T) {
 
 	// Writers: simulate the production update sites concurrently.
 	// Each field mirrors the exact atomic operation used in plane.go:
-	//   positionFields.Add(1)  — emitField / Run tick loop
+	//   positionFields.Add(1)  — Run tick loop on new frame
+	//   blitsTotal.Add(1)      — Run tick loop, every tick
 	//   framesTotal.Add(1)     — Run tick loop on new frame
 	//   underruns.Add(1)       — Run tick loop on underrun
 	//   wireBytes.Add(64)      — sendField / sendAudio
@@ -2572,6 +2573,7 @@ func TestPlane_TelemetryRaceFree(t *testing.T) {
 			defer wg.Done()
 			for time.Now().Before(deadline) {
 				p.positionFields.Add(1)
+				p.blitsTotal.Add(1)
 				p.framesTotal.Add(1)
 				p.underruns.Add(1)
 				p.wireBytes.Add(64)

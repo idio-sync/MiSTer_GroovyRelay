@@ -5,7 +5,7 @@
 //     remembered panel view before first paint);
 //   - the 1-12 keypad: a key presses the matching preset tile, so casting
 //     and setup gating stay in preset-bank.js; an empty slot flashes EMPTY
-//     on the VFD instead;
+//     on the VFD instead. Each key carries its channel's name;
 //   - VOL-/VOL+: step the existing volume range and fire its input/change
 //     events, so volume-knob.js posts and paints as if it were dragged.
 (() => {
@@ -51,6 +51,21 @@
     tile.click();
   }
 
+  // The tiles are the source of truth: preset-bank.js repaints them on every
+  // presets event, then the keys copy each name.
+  function nameKeys() {
+    document.querySelectorAll('[data-remote-preset]').forEach((key) => {
+      const slot = key.getAttribute('data-remote-preset');
+      const tile = document.querySelector(`.preset-bank .preset[data-slot="${slot}"]`);
+      const label = tile && !tile.classList.contains('empty') && tile.querySelector('.name');
+      const title = label ? label.textContent : '';
+      const name = key.querySelector('[data-remote-name]');
+      if (name) name.textContent = title;
+      key.classList.toggle('empty', !title);
+      key.setAttribute('aria-label', `Preset ${slot}, ${title || 'empty'}`);
+    });
+  }
+
   function stepVolume(delta) {
     const range = document.querySelector('[data-volume-range]');
     if (!range) return;
@@ -75,6 +90,7 @@
     document.querySelectorAll('[data-remote-preset]').forEach((key) => {
       key.addEventListener('click', () => recallPreset(key.getAttribute('data-remote-preset')));
     });
+    document.addEventListener('chassis:preset-rerendered', nameKeys);
     document.querySelectorAll('[data-remote-volume]').forEach((key) => {
       key.addEventListener('click', () => stepVolume(Number(key.getAttribute('data-remote-volume')) || 0));
     });

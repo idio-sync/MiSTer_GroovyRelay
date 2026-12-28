@@ -160,6 +160,9 @@ type Config struct {
 	// Local Files adapter custom widgets.
 	LocalFiles              LocalFilesService
 	LocalFilesLibraryEditor LocalFilesLibraryEditor
+
+	// runningAdapterValues is set by New: adapter settings as of startup.
+	runningAdapterValues map[string]map[string]any
 }
 
 // Server owns the chassis runtime state.
@@ -240,6 +243,7 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg.runningAdapterValues = adapterValues(cfg.AdapterSettingsSaver)
 	s := &Server{
 		cfg:                  cfg,
 		session:              cfg.Session,

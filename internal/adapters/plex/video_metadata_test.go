@@ -18,14 +18,14 @@ func TestVideoMetadataFor_Episode(t *testing.T) {
 		t.Fatalf("VideoMetadataFor ok=%v err=%v", ok, err)
 	}
 	d := plexVideoDisplay(md, "fallback")
-	if d.Primary != "Lost" || d.Secondary != "The Constant" || d.Tertiary != "S04E05 · 2008" {
+	if d.Primary != "Lost" || d.Secondary != "The Constant" || d.Tertiary != "S04E05 · 2008" || d.TertiaryTag != "index" {
 		t.Fatalf("episode display = %+v", d)
 	}
 }
 
 func TestPlexVideoDisplay_Movie(t *testing.T) {
 	d := plexVideoDisplay(VideoMetadata{Type: "movie", Title: "Blade Runner 2049", Year: 2017}, "fallback")
-	if d.Primary != "Blade Runner 2049" || d.Secondary != "2017" || d.Tertiary != "" {
+	if d.Primary != "Blade Runner 2049" || d.Secondary != "2017" || d.Tertiary != "" || d.SecondaryTag != "date" {
 		t.Fatalf("movie display = %+v", d)
 	}
 }

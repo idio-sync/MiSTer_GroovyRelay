@@ -48,14 +48,16 @@ func plexVideoDisplay(md VideoMetadata, fallbackTitle string) core.DisplayMetada
 	switch md.Type {
 	case "episode":
 		return core.DisplayMetadata{
-			Primary:   firstNonEmpty(md.Show, fallbackTitle),
-			Secondary: md.Title,
-			Tertiary:  adapters.FormatSeasonEpisode(md.Season, md.Episode, md.Year),
+			Primary:     firstNonEmpty(md.Show, fallbackTitle),
+			Secondary:   md.Title,
+			Tertiary:    adapters.FormatSeasonEpisode(md.Season, md.Episode, md.Year),
+			TertiaryTag: adapters.SeasonEpisodeTag(md.Season, md.Episode),
 		}
 	case "movie":
 		return core.DisplayMetadata{
-			Primary:   firstNonEmpty(md.Title, fallbackTitle),
-			Secondary: adapters.FormatSeasonEpisode(0, 0, md.Year),
+			Primary:      firstNonEmpty(md.Title, fallbackTitle),
+			Secondary:    adapters.FormatSeasonEpisode(0, 0, md.Year),
+			SecondaryTag: core.DisplayTagDate,
 		}
 	default:
 		return core.DisplayMetadata{Primary: firstNonEmpty(md.Title, fallbackTitle)}

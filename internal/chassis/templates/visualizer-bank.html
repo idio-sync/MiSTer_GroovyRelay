@@ -5,10 +5,23 @@
   <div class="viz-bank" role="radiogroup" aria-label="CRT visualizer mode">
     {{range .Buttons}}
     <button class="hw-btn viz-btn{{if eq .Mode $.ActiveMode}} active lit{{end}}" type="button" role="radio" aria-checked="{{if eq .Mode $.ActiveMode}}true{{else}}false{{end}}" data-viz="{{.Mode}}" title="{{.Label}}">
-      <span class="viz-icon viz-icon--{{.IconKind}}" aria-hidden="true"></span>
+      <span class="viz-icon" aria-hidden="true">{{template "viz-icon" .IconKind}}</span>
       <span class="viz-label">{{.Label}}</span>
     </button>
     {{end}}
   </div>
 </div>
 {{end}}
+
+{{- /* One drawing per mode, after what it puts on the CRT. The two COVER
+       modes are a record sleeve beside their meter. */}}
+{{define "viz-icon"}}<svg viewBox="0 0 32 16" focusable="false">
+{{- if eq . "analyzer"}}<path d="M5 14V9M9 14V5M13 14V2M17 14V6M21 14V4M25 14V8M29 14v-3"/>
+{{- else if eq . "oscilloscope"}}<path d="M2 8c2.3-8 4.7-8 7 0s4.7 8 7 0 4.7-8 7 0 4.7 8 7 0"/>
+{{- else if eq . "stereo-scope"}}<circle cx="16" cy="8" r="7"/><path d="M12 12c-1.5-1.5 1-5 3-6.5s4-2.5 5-1.5-1 5-3 6.5-4 2.5-5 1.5z"/>
+{{- else if eq . "vu-cabinet"}}<rect x="4" y="1.5" width="24" height="13" rx="1"/><path d="M8 7.5c4.5-4 11.5-4 16 0M16 13l4.5-6.5"/>
+{{- else if eq . "waterfall"}}<path d="M4 2h24M4 6h7m4 0h13M4 10h3m5 0h9m4 0h3M8 14h5m6 0h3"/>
+{{- else if eq . "raster-pulse"}}<path d="M4 7v2M8 5v6M12 3v10M16 1v14M20 3v10M24 5v6M28 7v2"/>
+{{- else if eq . "cover-vu"}}<rect x="2" y="2" width="12" height="12" rx="1"/><circle cx="8" cy="8" r="2"/><path d="M18 9c3.5-4 8.5-4 12 0M24 14l3-6.5"/>
+{{- else if eq . "cover-spectrum"}}<rect x="2" y="2" width="12" height="12" rx="1"/><circle cx="8" cy="8" r="2"/><path d="M19 14V9M23 14V4M27 14V7M31 14v-3"/>
+{{- end}}</svg>{{end}}

@@ -285,6 +285,7 @@ func (a *Adapter) castURLWithStarter(ctx context.Context, rawURL, mode, hlsBuffe
 	if useYtdlp {
 		req.DisplayMetadata.Secondary = resolvedChannel // may be "" → row collapses
 		req.DisplayMetadata.Tertiary = adapters.FormatUploadDate(resolvedUploadDate)
+		req.DisplayMetadata.TertiaryTag = core.DisplayTagDate
 	} else {
 		req.DisplayMetadata.Secondary = "URL"
 	}

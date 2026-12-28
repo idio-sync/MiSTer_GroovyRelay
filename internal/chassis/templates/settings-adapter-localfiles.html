@@ -1,46 +1,51 @@
-{{- define "settings-adapter-localfiles" -}}
-<section class="settings-section source-card" data-adapter-section="localfiles">
-  {{ template "source-card-head" (dict "Title" "Local Files" "Pane" .) }}
-  <div class="source-body" id="source-localfiles-body" hidden>
-  {{ if .HasLibraryEditor }}{{ template "localfiles-library-editor" . }}{{ end }}
-  {{ if .HasBrowseDrawer }}{{ template "localfiles-browse-drawer" . }}{{ end }}
+{{- define "settings-localfiles" -}}
+<section class="settings-page" data-page="localfiles" data-source data-adapter-section="localfiles" aria-labelledby="page-localfiles" hidden>
+  {{ template "settings-page-head" (dict "ID" "localfiles" "Title" "Local files" "Pane" . "Desc" "Plays videos from folders the bridge can read.") }}
+  <div class="settings-section">
+    <h3>Libraries</h3>
+    <div class="settings-rows">
+      {{ if .HasLibraryEditor }}{{ template "localfiles-library-editor" . }}{{ end }}
+      {{ if .HasBrowseDrawer }}{{ template "localfiles-browse-drawer" . }}{{ end }}
+    </div>
   </div>
+  {{ template "settings-more" (dict "Title" "More" "Rows" (moreRows .)) }}
 </section>
 {{- end -}}
 
 {{- define "localfiles-library-editor" -}}
-<div class="field-row" data-localfiles-libraries>
-  <label>Libraries <span class="help">Named roots visible to the bridge process.</span></label>
-  <div class="localfiles-library-list" data-localfiles-library-list>
+<div class="field-row is-wide" data-localfiles-libraries data-key="libraries" data-words="library path media root">
+  <div class="field-text"><span class="field-label">Folders</span><p class="help">Name each folder. In Docker, use the path inside the container.</p></div>
+  <div class="field-ctl" data-localfiles-library-list>
     {{ range .Libraries }}
     <div class="localfiles-library-row" data-localfiles-library-row>
       <input class="field-input" data-localfiles-library-name value="{{ .Name }}" placeholder="Name" autocomplete="off" aria-label="Library name">
-      <input class="field-input path" data-localfiles-library-root value="{{ .Root }}" placeholder="/media/movies" autocomplete="off" aria-label="Library folder">
-      <button type="button" class="action-btn ghost" data-localfiles-remove-library>Remove</button>
+      <input class="field-input" data-localfiles-library-root value="{{ .Root }}" placeholder="/media/movies" autocomplete="off" spellcheck="false" aria-label="Library folder">
+      <button type="button" class="setup-key small" data-localfiles-remove-library>Remove</button>
     </div>
     {{ end }}
-    <button type="button" class="action-btn ghost" data-localfiles-add-library>Add library</button>
-    <div class="widget-err" data-localfiles-library-err hidden></div>
+    <button type="button" class="setup-key small" data-localfiles-add-library>Add folder</button>
+    <div class="widget-err" data-localfiles-library-err role="alert" hidden></div>
+    <div class="field-msg"></div>
   </div>
-  <span class="scope hot">HOT</span>
 </div>
 {{- end -}}
 
 {{- define "localfiles-browse-drawer" -}}
-<div class="field-row" data-localfiles-browser>
-  <label>Browse</label>
-  <div class="localfiles-browser">
-    <select class="field-input" data-localfiles-browse-lib aria-label="Library to browse">
-      {{ range .Libraries }}<option value="{{ .Name }}">{{ .Name }}</option>{{ end }}
-    </select>
-    <button type="button" class="action-btn" data-localfiles-open-browser>Open</button>
-    <div class="widget-err" data-localfiles-browse-err hidden></div>
+<div class="field-row" data-localfiles-browser data-key="browse"{{ if not .Libraries }} hidden{{ end }}>
+  <div class="field-text"><span class="field-label">Browse files</span><p class="help">Check that the bridge can read a folder, or play a file from it.</p></div>
+  <div class="field-ctl">
+    <div class="field-line">
+      <span class="field-select"><select class="field-input" data-localfiles-browse-lib aria-label="Library to browse">
+        {{ range .Libraries }}<option value="{{ .Name }}">{{ .Name }}</option>{{ end }}
+      </select>{{ icon "down" }}</span>
+      <button type="button" class="setup-key small" data-localfiles-open-browser>Open</button>
+    </div>
+    <div class="widget-err" data-localfiles-browse-err role="alert" hidden></div>
   </div>
-  <span class="scope hot">HOT</span>
 </div>
 <div class="catalog-drawer localfiles-drawer" data-localfiles-browse-modal hidden>
   <div class="catalog-top">
-    <button type="button" class="action-btn ghost" data-localfiles-close-browser>Close</button>
+    <button type="button" class="setup-key small" data-localfiles-close-browser>Close</button>
     <div class="catalog-title" data-localfiles-breadcrumb>/</div>
   </div>
   <div class="catalog-grid" data-localfiles-entries></div>

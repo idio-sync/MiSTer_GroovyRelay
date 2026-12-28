@@ -1,6 +1,6 @@
 # Configuration reference
 
-Every setting lives in `config.toml` (written on first run; see [install.md](install.md#native-builds) for its location). Most are also editable in the Settings UI, which marks whether a change applies live, restarts the current cast, or needs a bridge restart. The generated file carries a one-line comment for each setting.
+Every setting lives in `config.toml` (written on first run; see [install.md](install.md#native-builds) for its location). Most are also editable on the Setup screen, which says when a change stops what’s playing or needs a bridge restart. The generated file carries a one-line comment for each setting.
 
 Topics with their own pages:
 

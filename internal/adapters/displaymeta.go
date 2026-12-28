@@ -1,6 +1,10 @@
 package adapters
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/idio-sync/MiSTer_GroovyRelay/internal/core"
+)
 
 // FormatSeasonEpisode renders a TV detail string for the VFD tertiary
 // row: "S04E05", "S04", "E05", optionally suffixed " · YYYY". Zero
@@ -26,6 +30,15 @@ func FormatSeasonEpisode(season, episode, year int) string {
 	default:
 		return ""
 	}
+}
+
+// SeasonEpisodeTag names what FormatSeasonEpisode wrote: an episode number,
+// or only a year when neither season nor episode is known.
+func SeasonEpisodeTag(season, episode int) core.DisplayTag {
+	if season > 0 || episode > 0 {
+		return core.DisplayTagIndex
+	}
+	return core.DisplayTagDate
 }
 
 // FormatUploadDate converts yt-dlp's "YYYYMMDD" to ISO "YYYY-MM-DD".
