@@ -8,15 +8,26 @@ import (
 
 // How the clock knows where the beam is, and which field it is drawing
 //
-// Sources: drivers/gpu/drm in raspberrypi/linux, branches rpi-6.12.y and
-// rpi-6.18.y as of December 2026.
+// Sources: drivers/gpu/drm in raspberrypi/linux at the commit the appliance pins,
+// 3dd2c2c507c271d411fab2e82a2b3b7e0b6d3f16 (6.12.25, tag stable_20250428), and
+// branch rpi-6.18.y as of December 2026. "6.12" below means the pinned commit.
+// The two commits quoted by hash are newer than it: they are cited for what
+// their messages say about the hardware, not for code that runs here.
 //
 // One event per field. The Pi's pixel valve (PV) interrupts on VFP_START, the
 // line after the last picture line (vc4_crtc.c: vc4_enable_vblank,
 // vc4_crtc_irq_handler). In an interlaced mode it is given a separate vertical
 // front porch for each field (PV_VERTB and PV_VERTB_EVEN in
-// vc4_crtc_config_pv), so it interrupts once per field, and the DRM core counts
-// in fields too (drm_calc_timestamping_constants halves the frame duration).
+// vc4_crtc_config_pv), so it interrupts once per field.
+//
+// The kernel's vblank count is not a count of those events. vc4 has no hardware
+// counter, so drm_update_vblank_count divides the time since the last vblank by
+// the length it believes a field has. On 6.12 that is half the real length:
+// drm_mode_convert_umode has already halved crtc_vtotal for an interlaced mode,
+// and drm_calc_timestamping_constants halves the result again. The count then
+// goes up by two per field. rpi-6.18.y halves once, and counts by one. So the
+// count is used only to ask for the next event, and this clock numbers
+// refreshes itself, from the time that has passed.
 //
 // A refresh starts at that event. When the PV reaches VFP_START the scaler (HVS)
 // starts on the next refresh at once, picking up the newest display list and
@@ -32,9 +43,12 @@ import (
 //
 // Which field. The event does not say, and neither its sequence number nor its
 // timestamp settles it:
-//   - The DRM count carries over mode sets with an arbitrary step
-//     (drm_reset_vblank_timestamp), and the first interrupt after one can be
-//     missed, so "first field after a mode set is even" gives only a guess.
+//   - The DRM count goes up by one or two per field, and by some other step at a
+//     mode set (drm_reset_vblank_timestamp).
+//   - Counting from the mode set gives only a guess. The PV starts with the even
+//     field, and SETCRTC returns once that has ended (vc4_atomic_commit_tail
+//     waits for flip_done), so the first event we can ask for ends the odd field
+//     and refresh 0 is even. A delay of a field before asking breaks that.
 //   - The HVS knows (DISPSTATX bit 27) but the driver uses it only to shift the
 //     timestamp by half a line, on 6.18 only. 6.12 uses a frame counter whose
 //     parity is random per mode set, and its timestamps also jump by the
@@ -56,15 +70,16 @@ import (
 // even grid, and events that end an even field do not. The spread of wake-up
 // times is of similar size but has no reason to follow field parity, so the
 // median of each half separates them. Until that is settled (typically one to
-// two seconds after a mode set) Field uses the "even field first" guess.
+// two seconds after a mode set) Field uses the guess that refresh 0 is even.
 //
 // This needs hardware confirmation. If Field were inverted the picture would
 // still be right, since the HVS and not this clock picks the lines; only the
 // field bit reported to the sender would be wrong, and constantly so.
 
 const (
-	clockWindow = 128 // events kept, about two seconds
-	clockWarmup = 8   // events before the refresh period is measured, not assumed
+	clockWindow = 128  // events kept, about two seconds
+	clockWarmup = 8    // events before the refresh period is measured, not assumed
+	clockForget = 2048 // refreshes without an event after which older ones are dropped
 
 	parityMinEvents = 64  // events needed before judging parity
 	parityInterval  = 32  // events between judgements
@@ -72,8 +87,6 @@ const (
 	parityToFlip    = 4   // contrary judgements in a row to change a settled one
 	paritySkew      = 0.5 // lines by which events ending an odd field are late
 	paritySkewSlack = 0.25
-
-	slipsToAccept = 3 // events in a row that disagree with the kernel's count
 )
 
 type refreshEvent struct {
@@ -84,7 +97,7 @@ type refreshEvent struct {
 
 // parityReport describes the last judgement about which field is showing.
 type parityReport struct {
-	settled   bool    // measured, no longer the even-field-first guess
+	settled   bool    // measured, no longer a guess
 	changes   int     // times a settled parity was overturned
 	judged    int     // judgements made
 	undecided int     // judgements in a row that could not tell
@@ -104,7 +117,6 @@ type rasterClock struct {
 
 	origin time.Duration // subtracted from all times to keep floats exact
 	events []refreshEvent
-	offset int64 // refresh number minus the kernel's count
 	base   int64 // refresh number that is Seq 0
 	last   int64 // newest refresh reported or seen; Raster never goes back
 
@@ -112,12 +124,10 @@ type rasterClock struct {
 	anchor float64 // ns
 	period float64 // ns
 
-	slip, slipRun int64
-	resyncs       int // times the kernel's count was overruled
-	missed        int64
-	observed      int64
+	missed   int64
+	observed int64
 
-	phase                int64 // Field = (n + phase) & 1
+	phase                int64 // Field = (n + phase) & 1; 0 until measured, see above
 	parity               parityReport
 	sinceJudged, voteRun int
 	vote                 int64
@@ -136,9 +146,6 @@ func newRasterClock(p Preset) *rasterClock {
 		period:  nominal,
 		lines:   p.lines(),
 		perLine: nominal / linesExact,
-		// The first event ends the first field, which is even, so the refresh
-		// that starts there (number 0) is odd.
-		phase: 1,
 	}
 }
 
@@ -149,42 +156,44 @@ func (c *rasterClock) refreshStart(n int64) float64 {
 	return c.anchor + float64(n-c.ref)*c.period
 }
 
-// observe takes one refresh event: the kernel's count, when the event reached
-// us, and the kernel's timestamp. It returns the refresh that has started.
-func (c *rasterClock) observe(count uint64, at, stamp time.Duration) int64 {
+// observe takes one refresh event: when it reached us and the kernel's
+// timestamp. It returns the refresh that has started, and false if an earlier
+// event already announced that one.
+func (c *rasterClock) observe(at, stamp time.Duration) (n int64, isNew bool) {
 	if !c.running() {
 		c.origin = at
-		c.offset = -int64(count)
 		c.push(refreshEvent{stamp: float64(stamp - at)})
-		return c.last
+		return 0, true
 	}
-	n := int64(count) + c.offset
-	t := float64(at - c.origin)
+	e := refreshEvent{at: float64(at - c.origin), stamp: float64(stamp - c.origin)}
+	prev := c.events[len(c.events)-1]
 
-	// The kernel infers its count from timestamps that can be off by the whole
-	// blanking time, so check it against elapsed time. One late event proves
-	// nothing, but several in a row off by the same amount mean a miscount.
-	if slip := int64(math.Round((t - c.refreshStart(n)) / c.period)); slip != 0 {
-		if slip != c.slip {
-			c.slip, c.slipRun = slip, 0
-		}
-		if c.slipRun++; c.slipRun < slipsToAccept {
-			c.last = max(c.last, c.at(t))
-			return c.last
-		}
-		c.offset += slip
-		n += slip
-		c.resyncs++
+	// Going by arrival, an event more than half a refresh late would look like
+	// the next one. Timestamps do not have that problem: they are taken in the
+	// interrupt, and are off by the blanking time at worst, a sixth of a
+	// refresh. An event cannot arrive before it happens, though, so arrival sets
+	// the upper limit, and it has to do when a timestamp makes no sense.
+	e.n = c.ref + int64(math.Round((e.at-c.anchor)/c.period))
+	if c.sensible(prev) && c.sensible(e) && e.stamp >= prev.stamp {
+		e.n = min(e.n, prev.n+int64(math.Round((e.stamp-prev.stamp)/c.period)))
 	}
-	c.slip, c.slipRun = 0, 0
+	if e.n <= prev.n {
+		return prev.n, false
+	}
+	c.missed += e.n - prev.n - 1
+	if e.n-prev.n > clockForget {
+		// Across a long gap even a tiny error in the period adds up to many
+		// lines, so older events would pull the fit away from the beam.
+		c.events = c.events[:0]
+	}
+	c.push(e)
+	return e.n, true
+}
 
-	if newest := c.events[len(c.events)-1].n; n <= newest {
-		return c.last // a repeat
-	} else {
-		c.missed += n - newest - 1
-	}
-	c.push(refreshEvent{n: n, at: t, stamp: float64(stamp - c.origin)})
-	return c.last
+// sensible reports whether e's timestamp could be right: not missing, and not
+// in the future beyond the blanking time that the kernel adds.
+func (c *rasterClock) sensible(e refreshEvent) bool {
+	return e.stamp < e.at+c.period/2 && e.stamp+float64(c.origin) > 0
 }
 
 func (c *rasterClock) push(e refreshEvent) {
@@ -205,19 +214,17 @@ func (c *rasterClock) push(e refreshEvent) {
 func (c *rasterClock) fit() {
 	newest := c.events[len(c.events)-1]
 	c.ref = newest.n
-	if len(c.events) < clockWarmup {
-		c.anchor = newest.at
-		return
+	if len(c.events) >= clockWarmup {
+		// The median slope between events half a window apart shrugs off late
+		// events. An even distance keeps the unequal fields out of it.
+		half := len(c.events) / 2 &^ 1
+		c.slopes = c.slopes[:0]
+		for i := half; i < len(c.events); i++ {
+			a, b := c.events[i-half], c.events[i]
+			c.slopes = append(c.slopes, (b.at-a.at)/float64(b.n-a.n))
+		}
+		c.period = min(max(median(c.slopes), c.nominal*0.9), c.nominal*1.1)
 	}
-	// The median slope between events half a window apart shrugs off late
-	// events. An even distance keeps the unequal fields out of it.
-	half := len(c.events) / 2 &^ 1
-	c.slopes = c.slopes[:0]
-	for i := half; i < len(c.events); i++ {
-		a, b := c.events[i-half], c.events[i]
-		c.slopes = append(c.slopes, (b.at-a.at)/float64(b.n-a.n))
-	}
-	c.period = min(max(median(c.slopes), c.nominal*0.9), c.nominal*1.1)
 	// An event can reach us late but never early, so the earliest one, relative
 	// to the period, is the closest to the truth.
 	c.anchor = math.Inf(1)

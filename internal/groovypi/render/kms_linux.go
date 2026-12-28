@@ -230,11 +230,12 @@ func (d *drmDisplay) destroyBuffer(s *scanout) error {
 }
 
 func (d *drmDisplay) setMode(mode drmModeInfo, fb uint32) error {
+	// Opening the card makes us master only if nobody else was at that moment,
+	// so ask again: whoever it was may have gone. It is harmless if we already
+	// are master, and if it fails the mode set tells us whether that matters.
+	masterErr := ioctl(d.fd, ioctlSetMaster, nil)
 	if err := d.setCrtc(drmCrtc{FbID: fb, ModeValid: 1, Mode: mode}); err != nil {
-		if errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) {
-			return fmt.Errorf("another program is in control of the display: %w", err)
-		}
-		return err
+		return setModeError(err, masterErr)
 	}
 	d.changed = true
 	return nil
@@ -264,15 +265,14 @@ func (d *drmDisplay) count() (uint64, error) {
 	return s.Sequence, err
 }
 
-func (d *drmDisplay) queueRefresh(count, token uint64) (uint64, error) {
+func (d *drmDisplay) queueRefresh(count, token uint64) error {
 	q := drmCrtcQueueSequence{
 		CrtcID:   d.crtc,
 		Flags:    drmCrtcSequenceNextOnMiss,
 		Sequence: count,
 		UserData: token,
 	}
-	err := ioctl(d.fd, ioctlCrtcQueueSequence, unsafe.Pointer(&q))
-	return q.Sequence, err
+	return ioctl(d.fd, ioctlCrtcQueueSequence, unsafe.Pointer(&q))
 }
 
 func (d *drmDisplay) wait(evs []displayEvent, timeout time.Duration) ([]displayEvent, time.Duration, error) {

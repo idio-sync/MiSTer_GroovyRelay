@@ -3,6 +3,9 @@ package render
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -93,8 +96,25 @@ func TestDRMIoctlNumbers(t *testing.T) {
 			t.Errorf("%s: %#x, want %#x", c.name, c.got, c.want)
 		}
 	}
+	if ioctlSetMaster != 0x641e {
+		t.Errorf("SET_MASTER: %#x", ioctlSetMaster)
+	}
 	if drmFormatRGB888 != 0x34324752 || drmFormatXRGB8888 != 0x34325258 {
 		t.Errorf("pixel formats: %#x %#x", drmFormatRGB888, drmFormatXRGB8888)
+	}
+}
+
+func TestSetModeError(t *testing.T) {
+	err := setModeError(syscall.EACCES, syscall.EBUSY)
+	if !strings.Contains(err.Error(), "another program is using the display") ||
+		!errors.Is(err, syscall.EACCES) || !errors.Is(err, syscall.EBUSY) {
+		t.Errorf("got %v", err)
+	}
+	if err := setModeError(syscall.EPERM, nil); !strings.Contains(err.Error(), "another program") {
+		t.Errorf("got %v", err)
+	}
+	if err := setModeError(syscall.EINVAL, syscall.EBUSY); err != syscall.EINVAL {
+		t.Errorf("a refused mode must stay EINVAL: %v", err)
 	}
 }
 

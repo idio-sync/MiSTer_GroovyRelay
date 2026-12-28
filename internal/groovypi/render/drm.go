@@ -2,7 +2,10 @@ package render
 
 import (
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"math"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -168,8 +171,11 @@ type drmCrtcQueueSequence struct {
 	UserData uint64
 }
 
-// drmIOWR is DRM_IOWR from drm.h: read and write, type 'd'. All of the calls
-// used here are of this kind. The layout is asm-generic/ioctl.h's, which arm64,
+// ioctlSetMaster is DRM_IO(0x1e), which takes no argument.
+const ioctlSetMaster = uint32('d'<<8 | 0x1e)
+
+// drmIOWR is DRM_IOWR from drm.h: read and write, type 'd'. All of the other
+// calls used here are of this kind. The layout is asm-generic/ioctl.h's, which arm64,
 // arm and x86 share.
 func drmIOWR(nr, size uintptr) uint32 {
 	const readWrite = 3
@@ -216,6 +222,19 @@ func modeInfoFor(name string, ml groovy.Modeline) drmModeInfo {
 	}
 	copy(m.Name[:len(m.Name)-1], name)
 	return m
+}
+
+// setModeError explains why a mode set failed. Only the DRM master may set
+// modes, so a refusal for lack of permission means someone else is master.
+// masterErr is what asking to become master gave.
+func setModeError(err, masterErr error) error {
+	if errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
+		if masterErr != nil {
+			err = fmt.Errorf("%w (taking control: %w)", err, masterErr)
+		}
+		return fmt.Errorf("another program is using the display: %w", err)
+	}
+	return err
 }
 
 type eventKind int

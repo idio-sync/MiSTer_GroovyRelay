@@ -32,11 +32,12 @@ type display interface {
 	setMode(mode drmModeInfo, fb uint32) error
 	// flip shows fb from the next refresh and reports back with a flip event.
 	flip(fb uint32, token uint64) error
-	// count is the kernel's running refresh count.
+	// count is the kernel's vblank count. It goes up at every refresh, but not
+	// always by one: see clock.go.
 	count() (uint64, error)
-	// queueRefresh asks for an event at the given count, or at the next refresh
-	// if that has passed, and returns the count the event will come at.
-	queueRefresh(count, token uint64) (uint64, error)
+	// queueRefresh asks for an event once the count reaches the given value, or
+	// at the next refresh if it already has.
+	queueRefresh(count, token uint64) error
 	// wait returns when events arrive, wake is called or the timeout passes. at
 	// is when the events were read.
 	wait(evs []displayEvent, timeout time.Duration) (out []displayEvent, at time.Duration, err error)
@@ -53,7 +54,6 @@ const (
 	kmsReadyWindow  = 250 * time.Millisecond // Ready needs a refresh this recent
 	kmsFlipTimeout  = 500 * time.Millisecond
 	kmsFirstRefresh = time.Second // after a mode set
-	kmsQueueAhead   = 2           // refresh events kept queued
 	kmsErrorEvery   = 10 * time.Second
 	kmsRateAfter    = clockWindow // events before the refresh rate is logged
 	kmsGiveUpParity = 10          // undecided parity judgements before warning
@@ -94,9 +94,12 @@ type kms struct {
 	format      uint32 // settled by the first mode set that works; 0 before
 	flipping    bool
 	flipAt      time.Duration
-	token       uint64 // tags requests, so events from an earlier mode are ignored
-	queuedTo    uint64
+	flipToken   uint64 // tags the newest flip the kernel accepted
+	flipWarned  bool
+	token       uint64 // tags refresh events, so those of an earlier mode are ignored
+	asked       bool   // for refresh events, in this mode
 	askedAt     time.Duration
+	lastCount   uint64 // the kernel's count at the newest refresh event
 	stalled     bool
 	rateLogged  bool
 	parityWarn  bool
@@ -322,7 +325,8 @@ func (k *kms) setMode(p Preset) error {
 	k.destroyBuffers(k.bufs)
 	k.bufs, k.front, k.flipping = bufs, 0, false
 	k.token++
-	k.queuedTo, k.stalled, k.rateLogged, k.parityWarn = 0, false, false, false
+	k.asked, k.lastCount = false, 0
+	k.stalled, k.rateLogged, k.parityWarn = false, false, false
 	k.loggedState = parityReport{}
 	k.pic.reset(p)
 
@@ -407,74 +411,76 @@ func (k *kms) destroyBuffers(bufs [2]*scanout) {
 // showNewest flips to the current picture if it is not on screen yet.
 func (k *kms) showNewest() {
 	now := k.dev.now()
+	back := k.bufs[1-k.front]
 	if k.flipping {
 		if now-k.flipAt < kmsFlipTimeout {
 			return
 		}
-		k.log.Warn("a page flip never completed; carrying on")
-		k.flipDone()
+		// Either the flip is still waiting or its event got lost, and until we
+		// know which, neither buffer is safe to draw into. Asking for the same
+		// flip again settles it: the kernel refuses while one is waiting, and
+		// otherwise reports the new one when it is done.
+		if !k.flipWarned {
+			k.flipWarned = true
+			k.log.Warn("a page flip is overdue; asking again")
+		}
+		k.submitFlip(back, now)
+		k.flipAt = now
+		return
 	}
 	if k.pic.shownBy(k.bufs[k.front]) {
 		return
 	}
-	back := k.bufs[1-k.front]
 	k.pic.flush(back)
-	if err := k.dev.flip(back.fb, k.token); err != nil {
-		// Busy means the kernel has not finished with the last flip. Either way
-		// the picture still differs from what is on screen, so the next refresh
-		// tries again.
-		if !errors.Is(err, syscall.EBUSY) && (k.lastFlipErr == 0 || now-k.lastFlipErr > kmsErrorEvery) {
-			k.lastFlipErr = now
-			k.log.Error("page flip failed", "err", err)
-		}
-		return
+	if k.submitFlip(back, now) {
+		k.flipping, k.flipAt, k.flipWarned = true, now, false
 	}
-	k.flipping, k.flipAt = true, now
 }
 
-func (k *kms) flipDone() {
-	k.flipping = false
-	k.front = 1 - k.front
+// submitFlip reports whether the kernel accepted the flip. Each one gets its own
+// token, so a late event cannot pass for the completion of a later flip.
+func (k *kms) submitFlip(b *scanout, now time.Duration) bool {
+	err := k.dev.flip(b.fb, k.flipToken+1)
+	if err == nil {
+		k.flipToken++
+		return true
+	}
+	// Busy means the kernel has not finished with the last flip. Either way the
+	// picture still differs from what is on screen, so a later refresh tries
+	// again.
+	if !errors.Is(err, syscall.EBUSY) && (k.lastFlipErr == 0 || now-k.lastFlipErr > kmsErrorEvery) {
+		k.lastFlipErr = now
+		k.log.Error("page flip failed", "err", err)
+	}
+	return false
 }
 
-// keepRefreshing keeps refresh events queued, whether or not anything is being
-// presented: ACKs need the raster at all times. Two are kept ahead, because the
-// driver turns the interrupt off when nobody is waiting for one.
+// keepRefreshing keeps refresh events coming, whether or not anything is being
+// presented: ACKs need the raster at all times. Normally handleRefresh asks for
+// the next event; this starts the chain, and mends it if it breaks.
 func (k *kms) keepRefreshing() {
 	now := k.dev.now()
-	k.mu.Lock()
-	last := k.lastEvent
-	k.mu.Unlock()
-	if k.queuedTo != 0 {
+	if k.asked {
+		k.mu.Lock()
+		last := k.lastEvent
+		k.mu.Unlock()
 		if now-max(last, k.askedAt) < kmsStallAfter {
-			return // handleRefresh keeps the queue filled
+			return
 		}
 		if !k.stalled {
 			k.stalled = true
 			k.log.Warn("the display stopped reporting refreshes; asking again")
 		}
 	}
-	k.askedAt = now
+	k.asked, k.askedAt = true, now
 	count, err := k.dev.count()
 	if err == nil {
-		k.queuedTo = count
-		err = k.queueRefreshes(count)
+		err = k.dev.queueRefresh(count+1, k.token)
 	}
 	if err != nil && !k.stalled {
 		k.stalled = true
 		k.log.Warn("asking for refresh events failed", "err", err)
 	}
-}
-
-func (k *kms) queueRefreshes(count uint64) error {
-	for k.queuedTo < count+kmsQueueAhead {
-		at, err := k.dev.queueRefresh(k.queuedTo+1, k.token)
-		if err != nil {
-			return err
-		}
-		k.queuedTo = max(at, k.queuedTo+1)
-	}
-	return nil
 }
 
 // pump waits for display events and handles them.
@@ -485,33 +491,38 @@ func (k *kms) pump(timeout time.Duration) error {
 		return err
 	}
 	for _, e := range evs {
-		if e.token != k.token {
-			continue
-		}
-		switch e.kind {
-		case eventRefresh:
+		switch {
+		case e.kind == eventRefresh && e.token == k.token:
 			k.handleRefresh(e, at)
-		case eventFlip:
-			if k.flipping {
-				k.flipDone()
-			}
+		case e.kind == eventFlip && e.token == k.flipToken && k.flipping:
+			k.flipping = false
+			k.front = 1 - k.front
 		}
 	}
 	return nil
 }
 
 func (k *kms) handleRefresh(e displayEvent, at time.Duration) {
+	if e.count <= k.lastCount {
+		// A second event for the same vblank, left over from asking again after
+		// a stall. Answering it too would keep two chains of events going.
+		return
+	}
+	k.lastCount = e.count
 	k.stalled = false
-	if err := k.queueRefreshes(e.count); err != nil {
-		k.log.Warn("asking for refresh events failed", "err", err)
+	if err := k.dev.queueRefresh(e.count+1, k.token); err != nil {
+		k.log.Warn("asking for the next refresh event failed", "err", err)
 	}
 	k.mu.Lock()
-	k.seen = k.clock.observe(e.count, at, e.stamp)
+	n, isNew := k.clock.observe(at, e.stamp)
+	k.seen = n
 	k.lastEvent = at
 	c := k.clock
-	parity, observed, missed, period, resyncs := c.parity, c.observed, c.missed, c.period, c.resyncs
-	close(k.refreshed)
-	k.refreshed = make(chan struct{})
+	parity, observed, missed, period := c.parity, c.observed, c.missed, c.period
+	if isNew {
+		close(k.refreshed)
+		k.refreshed = make(chan struct{})
+	}
 	k.mu.Unlock()
 
 	if !k.rateLogged && observed >= kmsRateAfter {
@@ -519,8 +530,7 @@ func (k *kms) handleRefresh(e displayEvent, at time.Duration) {
 		k.log.Info("display refresh measured",
 			"hz", float64(time.Second)/period,
 			"expected_hz", k.clock.preset.Modeline.FieldRate(),
-			"refreshes_without_event", missed,
-			"count_corrections", resyncs)
+			"refreshes_without_event", missed)
 	}
 	k.logParity(parity)
 }

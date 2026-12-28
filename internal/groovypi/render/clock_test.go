@@ -39,6 +39,31 @@ func (b beam) at(n int64) time.Duration {
 	return b.start + time.Duration(lines*b.lineDur)
 }
 
+// stamp618 is the timestamp rpi-6.18.y gives refresh n: the end of the blanking,
+// with the longer field evened out.
+func (b beam) stamp618(n int64) time.Duration {
+	m := b.preset.Modeline
+	lines := float64(m.VTotal - m.VActive)
+	if b.preset.interlaced() && b.field(n) == 0 {
+		lines -= 0.5
+	}
+	return b.at(n) + time.Duration(lines*b.lineDur)
+}
+
+// stamp612 is the pinned 6.12's timestamp. It drops the blanking time when the
+// interrupt is served a few microseconds late, and shifts half a line on fields
+// that oddShift picks, which has nothing to do with which field it is.
+func (b beam) stamp612(n int64, oddShift bool, r *rand.Rand) time.Duration {
+	m := b.preset.Modeline
+	lines := float64(m.VTotal - m.VActive)
+	if r.IntN(3) == 0 {
+		lines = 0
+	} else if b.preset.interlaced() && (n&1 == 1) == oddShift {
+		lines -= 0.5
+	}
+	return b.at(n) + time.Duration(lines*b.lineDur)
+}
+
 // jitter is how late a wake-up is: usually tens of microseconds, sometimes much more.
 func jitter(r *rand.Rand) time.Duration {
 	d := 15 + r.ExpFloat64()*25
@@ -65,28 +90,72 @@ func checkRaster(t *testing.T, c *rasterClock, b beam, n int64, wantField bool) 
 	}
 }
 
+// stamps are the kinds of timestamp the clock has to cope with.
+var stamps = map[string]func(b beam, n int64, r *rand.Rand) time.Duration{
+	"6.12 even": func(b beam, n int64, r *rand.Rand) time.Duration { return b.stamp612(n, false, r) },
+	"6.12 odd":  func(b beam, n int64, r *rand.Rand) time.Duration { return b.stamp612(n, true, r) },
+	"6.18":      func(b beam, n int64, _ *rand.Rand) time.Duration { return b.stamp618(n) },
+	"none":      func(beam, int64, *rand.Rand) time.Duration { return 0 },
+}
+
 func TestClockFollowsTheBeam(t *testing.T) {
 	for _, p := range []Preset{Preset480i, Preset240p} {
-		for _, first := range []uint8{0, 1} {
-			for _, speed := range []float64{1, 0.98, 1.02} {
-				r := rand.New(rand.NewPCG(1, uint64(first)))
-				b := newBeam(p, first, speed)
-				c := newRasterClock(p)
-				for n := int64(0); n < 1000; n++ {
-					if n > 20 && r.IntN(10) == 0 {
-						continue // missed event
+		for kind, stamp := range stamps {
+			for _, first := range []uint8{0, 1} {
+				for _, speed := range []float64{1, 0.98, 1.02} {
+					r := rand.New(rand.NewPCG(1, uint64(first)))
+					b := newBeam(p, first, speed)
+					c := newRasterClock(p)
+					for n := int64(0); n < 1000; n++ {
+						if n > 20 && r.IntN(10) == 0 {
+							continue // missed event
+						}
+						c.observe(b.at(n)+jitter(r), stamp(b, n, r))
+						if n > 200 {
+							checkRaster(t, c, b, n, true)
+						}
 					}
-					c.observe(uint64(5000+n), b.at(n)+jitter(r), 0)
-					if n > 200 {
-						checkRaster(t, c, b, n, true)
+					if p.interlaced() != c.parity.settled || c.parity.changes != 0 {
+						t.Errorf("%s, stamps %s, first %d, speed %v: parity %+v", p.Name, kind, first, speed, c.parity)
 					}
 				}
-				if p.interlaced() != c.parity.settled || c.parity.changes != 0 {
-					t.Errorf("%s first %d speed %v: parity %+v", p.Name, first, speed, c.parity)
-				}
-				if c.resyncs != 0 {
-					t.Errorf("%s: %d needless count corrections", p.Name, c.resyncs)
-				}
+			}
+		}
+	}
+}
+
+// Events can be read many refreshes late. The timestamp tells which refresh
+// they belong to.
+func TestClockNumbersLateEvents(t *testing.T) {
+	for kind, stamp := range stamps {
+		if kind == "none" {
+			continue
+		}
+		b := newBeam(Preset480i, 0, 1.01)
+		c := newRasterClock(Preset480i)
+		r := rand.New(rand.NewPCG(7, 7))
+		for n := int64(0); n < 200; n++ {
+			c.observe(b.at(n)+jitter(r), stamp(b, n, r))
+		}
+		// 200 to 204 are all read 9 ms after 204 started.
+		read := b.at(204) + 9*time.Millisecond
+		for n := int64(200); n < 205; n++ {
+			st := stamp(b, n, r)
+			if got, isNew := c.observe(read, st); got != n || !isNew {
+				t.Fatalf("stamps %s: event %d taken for %d, new %v", kind, n, got, isNew)
+			}
+			if got, isNew := c.observe(read, st); got != n || isNew {
+				t.Fatalf("stamps %s: second event for %d taken for %d, new %v", kind, n, got, isNew)
+			}
+		}
+		checkRaster(t, c, b, 205, true)
+		// Then nothing for two minutes.
+		for n := int64(7400); n < 7600; n++ {
+			if got, _ := c.observe(b.at(n)+jitter(r), stamp(b, n, r)); got != n {
+				t.Fatalf("stamps %s: after a gap, event %d taken for %d", kind, n, got)
+			}
+			if n > 7410 {
+				checkRaster(t, c, b, n, true)
 			}
 		}
 	}
@@ -98,7 +167,7 @@ func TestClockLines(t *testing.T) {
 		if r := c.raster(time.Hour); r != (Raster{Lines: p.lines()}) {
 			t.Errorf("%s: before any event: %+v", p.Name, r)
 		}
-		c.observe(1, time.Hour, 0)
+		c.observe(time.Hour, time.Hour)
 		var top int
 		for us := 0; us < 100_000; us += 7 {
 			r := c.raster(time.Hour + time.Duration(us)*time.Microsecond)
@@ -118,12 +187,12 @@ func TestClockKeepsGoingWithoutEvents(t *testing.T) {
 	c := newRasterClock(Preset480i)
 	r := rand.New(rand.NewPCG(2, 2))
 	for n := int64(0); n < 300; n++ {
-		c.observe(uint64(n), b.at(n)+jitter(r), 0)
+		c.observe(b.at(n)+jitter(r), b.stamp612(n, true, r))
 	}
 	for n := int64(300); n < 900; n++ {
 		checkRaster(t, c, b, n, true)
 	}
-	c.observe(900, b.at(900)+jitter(r), 0)
+	c.observe(b.at(900)+jitter(r), b.stamp612(900, true, r))
 	checkRaster(t, c, b, 900, true)
 }
 
@@ -135,7 +204,7 @@ func TestClockNeverGoesBack(t *testing.T) {
 	for n := int64(0); n < 500; n++ {
 		from := b.at(n)
 		if r.IntN(5) != 0 {
-			c.observe(uint64(n), from+jitter(r), 0)
+			c.observe(from+jitter(r), b.stamp618(n))
 		}
 		for us := 100; us < 16000; us += 500 {
 			got := c.raster(from + time.Duration(us)*time.Microsecond)
@@ -147,36 +216,15 @@ func TestClockNeverGoesBack(t *testing.T) {
 	}
 }
 
-func TestClockOverrulesAWrongCount(t *testing.T) {
-	for _, off := range []int64{1, -1, 3} {
-		b := newBeam(Preset480i, 0, 1)
-		c := newRasterClock(Preset480i)
-		r := rand.New(rand.NewPCG(4, 4))
-		for n := int64(0); n < 600; n++ {
-			count := 1000 + n
-			if n >= 300 {
-				count += off // the kernel miscounted at refresh 300
-			}
-			c.observe(uint64(count), b.at(n)+jitter(r), 0)
-			if n > 200 && (n < 300 || n > 310) {
-				checkRaster(t, c, b, n, true)
-			}
-		}
-		if c.resyncs != 1 || c.parity.changes != 0 {
-			t.Errorf("off by %d: %d corrections, parity %+v", off, c.resyncs, c.parity)
-		}
-	}
-}
-
 func TestClockRestart(t *testing.T) {
 	b := newBeam(Preset480i, 1, 1)
 	c := newRasterClock(Preset480i)
 	for n := int64(0); n < 301; n++ {
-		c.observe(uint64(n), b.at(n), 0)
+		c.observe(b.at(n), b.stamp618(n))
 	}
 	c.restart(b.at(300) + 5*time.Millisecond)
 	for n := int64(301); n < 310; n++ {
-		c.observe(uint64(n), b.at(n), 0)
+		c.observe(b.at(n), b.stamp618(n))
 		r := c.raster(b.at(n) + time.Millisecond)
 		if r.Seq != uint64(n-300) || r.Field != b.field(n) {
 			t.Fatalf("refresh %d after restart at 300: %+v", n, r)
@@ -192,9 +240,9 @@ func TestClockAdmitsUnknownParity(t *testing.T) {
 	period := Preset480i.Modeline.FieldRate()
 	for n := 0; n < 2000; n++ {
 		at := time.Hour + time.Duration(float64(n)/period*float64(time.Second))
-		c.observe(uint64(n), at+jitter(r), 0)
-		if got := c.raster(at + 2*time.Millisecond); got.Field != uint8(n+1)&1 {
-			t.Fatalf("refresh %d: field %d is not the even-field-first guess", n, got.Field)
+		c.observe(at+jitter(r), at)
+		if got := c.raster(at + 2*time.Millisecond); got.Field != uint8(n)&1 {
+			t.Fatalf("refresh %d: field %d is not the guess that refresh 0 is even", n, got.Field)
 		}
 	}
 	if c.parity.settled || c.parity.undecided < kmsGiveUpParity {
@@ -208,7 +256,7 @@ func BenchmarkClockObserve(b *testing.B) {
 	r := rand.New(rand.NewPCG(6, 6))
 	n := int64(0)
 	for b.Loop() {
-		c.observe(uint64(n), beam.at(n)+jitter(r), 0)
+		c.observe(beam.at(n)+jitter(r), beam.stamp618(n))
 		n++
 	}
 }

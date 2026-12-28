@@ -34,6 +34,8 @@ type simDisplay struct {
 	beam     beam
 	n        int64 // refreshes since the mode set
 	vblanks  uint64
+	last     displayEvent   // count and stamp of the newest refresh
+	oddShift bool           // 6.12: which fields' timestamps get the half-line shift
 	queued   []displayEvent // refresh events wanted, by count
 	ready    []displayEvent
 	fbs      map[uint32]*scanout
@@ -43,11 +45,16 @@ type simDisplay struct {
 	flipTok  uint64
 	scanning []byte // copy of front taken when it went on screen
 
+	kernel618        bool // count and stamp as rpi-6.18.y does, not the pinned 6.12
+	oddFirst         bool // start with the odd field, which vc4 does not do for DPI
 	refuseInterlaced bool
 	refuseRGB888     bool
-	deadOutput       bool // modes set but nothing refreshes
-	dropRefresh      int  // refresh events to lose
-	dropFlip         int  // flip events to lose
+	deadOutput       bool          // modes set but nothing refreshes
+	dropRefresh      int           // refresh events to lose
+	dropFlip         int           // flip events to lose
+	lateFlip         int           // refreshes to hold back the next flip's completion
+	stall            time.Duration // the next events are read this much late
+	reads            int           // waits that returned refresh events
 	failWait         error
 	modeSets         int
 	restored, closed bool
@@ -113,10 +120,23 @@ func (s *simDisplay) setMode(m drmModeInfo, fb uint32) error {
 	s.modeSets++
 	s.clock += 60 * time.Millisecond
 	s.limit = max(s.limit, s.clock)
-	s.beam = newBeam(p, uint8(s.rng.IntN(2)), 1.003)
+	first := uint8(0) // as the driver programs it
+	if s.oddFirst {
+		first = 1
+	}
+	s.beam = newBeam(p, first, 1.003)
 	s.beam.start = s.clock
+	s.oddShift = s.rng.IntN(2) == 1
 	s.n = 0
 	s.show(fb)
+	if s.deadOutput {
+		return nil
+	}
+	// Setting a mode returns when the first field is over.
+	s.clock = s.beam.at(1)
+	s.refresh()
+	s.clock += 50 * time.Microsecond
+	s.limit = max(s.limit, s.clock)
 	return nil
 }
 
@@ -144,18 +164,22 @@ func (s *simDisplay) count() (uint64, error) {
 	return s.vblanks, nil
 }
 
-func (s *simDisplay) queueRefresh(count, token uint64) (uint64, error) {
+func (s *simDisplay) queueRefresh(count, token uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	count = max(count, s.vblanks+1)
 	s.queued = append(s.queued, displayEvent{kind: eventRefresh, token: token, count: count})
-	return count, nil
+	return nil
 }
 
 // refresh is VFP_START: the next refresh begins and a waiting flip takes effect.
 func (s *simDisplay) refresh() {
 	s.n++
 	s.vblanks++
+	if s.beam.preset.interlaced() && !s.kernel618 {
+		s.vblanks++ // 6.12 thinks a field is half as long as it is
+	}
+	s.last = displayEvent{kind: eventRefresh, count: s.vblanks, stamp: s.stamp()}
 	s.queued = slices.DeleteFunc(s.queued, func(e displayEvent) bool {
 		if e.count > s.vblanks {
 			return false
@@ -164,11 +188,15 @@ func (s *simDisplay) refresh() {
 			s.dropRefresh--
 			return true
 		}
-		e.count = s.vblanks
+		e.count, e.stamp = s.last.count, s.last.stamp
 		s.ready = append(s.ready, e)
 		return true
 	})
 	if s.pending == 0 {
+		return
+	}
+	if s.lateFlip > 0 {
+		s.lateFlip--
 		return
 	}
 	s.show(s.pending)
@@ -180,6 +208,14 @@ func (s *simDisplay) refresh() {
 	s.ready = append(s.ready, displayEvent{kind: eventFlip, token: s.flipTok})
 }
 
+// stamp is the kernel's timestamp for the refresh that has just started.
+func (s *simDisplay) stamp() time.Duration {
+	if s.kernel618 {
+		return s.beam.stamp618(s.n)
+	}
+	return s.beam.stamp612(s.n, s.oddShift, s.rng)
+}
+
 func (s *simDisplay) wait(evs []displayEvent, timeout time.Duration) ([]displayEvent, time.Duration, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -189,6 +225,19 @@ func (s *simDisplay) wait(evs []displayEvent, timeout time.Duration) ([]displayE
 			return evs, 0, s.failWait
 		}
 		if len(s.ready) > 0 || s.woken || s.clock >= deadline {
+			if len(s.ready) > 0 && s.stall > 0 {
+				end := s.clock + s.stall
+				s.stall = 0
+				for at := s.beam.at(s.n + 1); at <= end; at = s.beam.at(s.n + 1) {
+					s.clock = at
+					s.refresh()
+				}
+				s.clock = end
+				s.limit = max(s.limit, end)
+			}
+			if slices.ContainsFunc(s.ready, func(e displayEvent) bool { return e.kind == eventRefresh }) {
+				s.reads++
+			}
 			evs = append(evs, s.ready...)
 			s.ready, s.woken = nil, false
 			return evs, s.clock + time.Duration(20+s.rng.IntN(40))*time.Microsecond, nil
@@ -266,11 +315,18 @@ func (s *simDisplay) refreshes(n int64) {
 }
 
 // sinceMode is what Raster.Seq should be: the first refresh the display reports
-// after a mode set is number 0.
+// after a mode set is number 0, and that is the second one.
 func (s *simDisplay) sinceMode() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return uint64(s.n - 1)
+	return uint64(s.n - 2)
+}
+
+// field is the one the beam is on.
+func (s *simDisplay) field() uint8 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.beam.field(s.n)
 }
 
 // freely runs f, which blocks on the display, with time passing as needed.
@@ -318,6 +374,13 @@ func startSim(t *testing.T, prepare func(*simDisplay)) (*simDisplay, *kms, *byte
 	return s, k, &log
 }
 
+// bothKernels runs a test against displays that behave like each kernel. In
+// 480i the pinned 6.12 counts two vblanks per field, rpi-6.18.y one.
+func bothKernels(t *testing.T, f func(*testing.T, func(*simDisplay))) {
+	t.Run("6.12", func(t *testing.T) { f(t, func(*simDisplay) {}) })
+	t.Run("6.18", func(t *testing.T) { f(t, func(s *simDisplay) { s.kernel618 = true }) })
+}
+
 func mustSetMode(t *testing.T, s *simDisplay, k *kms, p Preset) {
 	t.Helper()
 	var err error
@@ -328,7 +391,11 @@ func mustSetMode(t *testing.T, s *simDisplay, k *kms, p Preset) {
 }
 
 func TestKMSShowsFieldsAtTheNextRefresh(t *testing.T) {
-	s, k, _ := startSim(t, nil)
+	bothKernels(t, testKMSShowsFieldsAtTheNextRefresh)
+}
+
+func testKMSShowsFieldsAtTheNextRefresh(t *testing.T, kernel func(*simDisplay)) {
+	s, k, _ := startSim(t, kernel)
 	mustSetMode(t, s, k, Preset480i)
 	s.refreshes(3)
 	if !s.onScreen(Preset480i, make([]byte, rowBytes*480)) {
@@ -352,7 +419,11 @@ func TestKMSShowsFieldsAtTheNextRefresh(t *testing.T) {
 }
 
 func TestKMSKeepsTwoFieldsInOneRefresh(t *testing.T) {
-	s, k, _ := startSim(t, nil)
+	bothKernels(t, testKMSKeepsTwoFieldsInOneRefresh)
+}
+
+func testKMSKeepsTwoFieldsInOneRefresh(t *testing.T, kernel func(*simDisplay)) {
+	s, k, _ := startSim(t, kernel)
 	mustSetMode(t, s, k, Preset480i)
 	s.refreshes(3)
 	a, b := numbered(Width, 240, 1), numbered(Width, 240, 2)
@@ -368,8 +439,37 @@ func TestKMSKeepsTwoFieldsInOneRefresh(t *testing.T) {
 	}
 }
 
-func TestKMSRasterRunsWhileIdle(t *testing.T) {
-	s, k, log := startSim(t, nil)
+func TestKMSRasterRunsWhileIdle(t *testing.T) { bothKernels(t, testKMSRasterRunsWhileIdle) }
+
+func TestKMSRightFieldFromTheStart(t *testing.T) {
+	bothKernels(t, func(t *testing.T, kernel func(*simDisplay)) {
+		s, k, _ := startSim(t, kernel)
+		mustSetMode(t, s, k, Preset480i)
+		checkFields(t, s, k)
+	})
+}
+
+func TestKMSCorrectsAWrongFieldGuess(t *testing.T) {
+	bothKernels(t, func(t *testing.T, kernel func(*simDisplay)) {
+		s, k, _ := startSim(t, func(s *simDisplay) { kernel(s); s.oddFirst = true })
+		mustSetMode(t, s, k, Preset480i)
+		s.refreshes(150)
+		checkFields(t, s, k)
+	})
+}
+
+func checkFields(t *testing.T, s *simDisplay, k *kms) {
+	t.Helper()
+	for i := 0; i < 300; i++ {
+		s.refreshes(1)
+		if got, want := k.Raster().Field, s.field(); got != want {
+			t.Fatalf("refresh %d: field %d, the beam is on %d", i, got, want)
+		}
+	}
+}
+
+func testKMSRasterRunsWhileIdle(t *testing.T, kernel func(*simDisplay)) {
+	s, k, log := startSim(t, kernel)
 	if k.Ready() || k.Raster() != (Raster{}) {
 		t.Fatal("no mode yet")
 	}
@@ -391,10 +491,7 @@ func TestKMSRasterRunsWhileIdle(t *testing.T) {
 		t.Fatalf("line %d", r.Line)
 	}
 	for i := 0; i < 5; i++ {
-		s.mu.Lock()
-		want := s.beam.field(s.n)
-		s.mu.Unlock()
-		if got := k.Raster().Field; got != want {
+		if got, want := k.Raster().Field, s.field(); got != want {
 			t.Fatalf("field %d, the beam is on %d", got, want)
 		}
 		s.refreshes(1)
@@ -412,7 +509,11 @@ func TestKMSRasterRunsWhileIdle(t *testing.T) {
 }
 
 func TestKMSSwitchingModesLeaksNothing(t *testing.T) {
-	s, k, _ := startSim(t, nil)
+	bothKernels(t, testKMSSwitchingModesLeaksNothing)
+}
+
+func testKMSSwitchingModesLeaksNothing(t *testing.T, kernel func(*simDisplay)) {
+	s, k, _ := startSim(t, kernel)
 	for i := 0; i < 20; i++ {
 		p := []Preset{Preset480i, Preset240p}[i%2]
 		mustSetMode(t, s, k, p)
@@ -452,7 +553,11 @@ func TestKMSSwitchingModesLeaksNothing(t *testing.T) {
 }
 
 func TestKMSSameModeAgainKeepsTheOutputRunning(t *testing.T) {
-	s, k, _ := startSim(t, nil)
+	bothKernels(t, testKMSSameModeAgainKeepsTheOutputRunning)
+}
+
+func testKMSSameModeAgainKeepsTheOutputRunning(t *testing.T, kernel func(*simDisplay)) {
+	s, k, _ := startSim(t, kernel)
 	mustSetMode(t, s, k, Preset480i)
 	s.refreshes(300)
 	if err := k.PresentFrame(numbered(Width, 480, 1)); err != nil {
@@ -511,8 +616,10 @@ func TestKMSFallsBackToXRGB(t *testing.T) {
 	}
 }
 
-func TestKMSSurvivesLostEvents(t *testing.T) {
-	s, k, _ := startSim(t, nil)
+func TestKMSSurvivesLostEvents(t *testing.T) { bothKernels(t, testKMSSurvivesLostEvents) }
+
+func testKMSSurvivesLostEvents(t *testing.T, kernel func(*simDisplay)) {
+	s, k, _ := startSim(t, kernel)
 	mustSetMode(t, s, k, Preset480i)
 	s.refreshes(200)
 	before := k.Raster().Seq
@@ -538,32 +645,131 @@ func TestKMSSurvivesLostEvents(t *testing.T) {
 	}
 }
 
-func TestKMSWaitRefresh(t *testing.T) {
-	s, k, _ := startSim(t, nil)
+func TestKMSWaitRefresh(t *testing.T) { bothKernels(t, testKMSWaitRefresh) }
+
+func testKMSWaitRefresh(t *testing.T, kernel func(*simDisplay)) {
+	s, k, _ := startSim(t, kernel)
 	if err := k.WaitRefresh(context.Background()); !errors.Is(err, ErrNoMode) {
 		t.Fatal(err)
 	}
 	mustSetMode(t, s, k, Preset480i)
 	s.refreshes(2)
-	seq := k.Raster().Seq
-	done := make(chan error, 1)
-	go func() { done <- k.WaitRefresh(context.Background()) }()
-	select {
-	case err := <-done:
-		t.Fatalf("returned without a refresh: %v", err)
-	case <-time.After(10 * time.Millisecond):
-	}
-	s.refreshes(1)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if got := k.Raster().Seq; got != seq+1 {
-		t.Fatalf("Seq %d after waiting from %d", got, seq)
+	for i := 0; i < 5; i++ {
+		seq := k.Raster().Seq
+		done := make(chan error, 1)
+		go func() { done <- k.WaitRefresh(context.Background()) }()
+		select {
+		case err := <-done:
+			t.Fatalf("returned without a refresh: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+		s.refreshes(1)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("a refresh went by and WaitRefresh did not return")
+		}
+		if got := k.Raster().Seq; got != seq+1 {
+			t.Fatalf("Seq %d after waiting from %d", got, seq)
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := k.WaitRefresh(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestKMSRecoversFromAStall(t *testing.T) { bothKernels(t, testKMSRecoversFromAStall) }
+
+func testKMSRecoversFromAStall(t *testing.T, kernel func(*simDisplay)) {
+	s, k, _ := startSim(t, kernel)
+	mustSetMode(t, s, k, Preset480i)
+	s.refreshes(300)
+	for _, stall := range []time.Duration{9 * time.Millisecond, 40 * time.Millisecond, 10 * time.Second, 5 * time.Minute} {
+		s.mu.Lock()
+		s.stall = stall
+		s.mu.Unlock()
+		s.refreshes(1)
+		s.refreshes(3)
+		s.mu.Lock()
+		reads, n := s.reads, s.n
+		s.mu.Unlock()
+		for i := 0; i < 150; i++ {
+			s.refreshes(1)
+			field := s.field()
+			if r := k.Raster(); r.Seq != s.sinceMode() || r.Field != field || r.Line < 27 || r.Line > 36 {
+				t.Fatalf("%v stall, %d refreshes on: %+v, want Seq %d field %d", stall, i, r, s.sinceMode(), field)
+			}
+		}
+		s.mu.Lock()
+		if got, want := int64(s.reads-reads), s.n-n; got != want {
+			t.Errorf("%v stall: the loop ran %d times for %d refreshes", stall, got, want)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// A flip that takes longer than the timeout must not be mistaken for a later
+// one, nor its buffer drawn into meanwhile. simDisplay.show checks the drawing.
+func TestKMSLateFlip(t *testing.T) {
+	s, k, _ := startSim(t, nil)
+	mustSetMode(t, s, k, Preset480i)
+	s.refreshes(5)
+	s.mu.Lock()
+	s.lateFlip = 45 // about 750 ms
+	s.mu.Unlock()
+	var pix []byte
+	for i := byte(1); i <= 60; i++ {
+		pix = numbered(Width, 480, i)
+		if err := k.PresentFrame(pix); err != nil {
+			t.Fatal(err)
+		}
+		s.refreshes(1)
+	}
+	s.refreshes(1)
+	if !s.onScreen(Preset480i, pix) {
+		t.Fatal("the newest picture is not on screen")
+	}
+}
+
+// An event lost and a completion that turns up late, for a flip already given up.
+func TestKMSIgnoresStaleFlipEvents(t *testing.T) {
+	s, k, _ := startSim(t, nil)
+	mustSetMode(t, s, k, Preset480i)
+	s.refreshes(5)
+	s.mu.Lock()
+	s.dropFlip = 1
+	s.mu.Unlock()
+	if err := k.PresentFrame(numbered(Width, 480, 1)); err != nil {
+		t.Fatal(err)
+	}
+	s.refreshes(1)
+	s.mu.Lock()
+	stale := displayEvent{kind: eventFlip, token: s.flipTok}
+	s.mu.Unlock()
+	s.refreshes(40) // past the timeout
+	for i := byte(2); i < 12; i++ {
+		pix := numbered(Width, 480, i)
+		if err := k.PresentFrame(pix); err != nil {
+			t.Fatal(err)
+		}
+		s.run(time.Millisecond) // the flip for it is now waiting
+		s.mu.Lock()
+		s.ready = append(s.ready, stale)
+		s.mu.Unlock()
+		s.run(time.Millisecond)
+		if err := k.PresentFrame(numbered(Width, 480, i^0x80)); err != nil {
+			t.Fatal(err)
+		}
+		s.refreshes(1)
+		if !s.onScreen(Preset480i, pix) {
+			t.Fatalf("picture %d was drawn over while it was waiting", i)
+		}
+		s.refreshes(1)
 	}
 }
 
