@@ -103,6 +103,7 @@ not resolve inside many Docker containers.
 |---|---|
 | No signal, and the green light on the Pi blinks a repeating pattern | The card did not boot. Flash it again. |
 | No signal, green light flickers normally | Check the adapter and cable, then get the logs. |
+| No signal, and no `groovypi-log.txt` three minutes after starting with a `savelogs` file | The new kernel did not start, or could not open the card. Try a [development card](#for-developers): it keeps the normal kernel, so you can go back to it. |
 | Logo appears, but casting does nothing | Check the address in the second relay, and that both are on the same network. |
 | Motion looks jagged in 480i | Run the picture check above, then try `swap_fields = true`. |
 | No sound | Check the plug is in the headphone jack, and `audio_device`. |
@@ -155,13 +156,15 @@ To build on Debian or Ubuntu, install Go and these packages, then run
 `bash build-image.sh`. It asks for `sudo` to mount the image.
 
 ```sh
-sudo apt-get install git curl make bc bison flex libssl-dev libelf-dev \
+sudo apt-get install git curl make gcc libc6-dev bc bison flex libssl-dev libelf-dev \
   gcc-aarch64-linux-gnu libc6-dev-arm64-cross kmod xz-utils dosfstools e2fsprogs
 ```
 
-For a development card, start from Raspberry Pi OS Lite (64-bit) with SSH
-working. Download **groovypi-dev** from the workflow run, copy
-`groovypi-dev.tar.gz` to the Pi, and run:
+A development card is **wired only**: the install turns Wi-Fi off, and leaves no
+console on any screen. Start from Raspberry Pi OS Lite (64-bit) with SSH working
+over a network cable; the script stops if there is no cable. Download
+**groovypi-dev** from the workflow run, copy `groovypi-dev.tar.gz` to the Pi, and
+run:
 
 ```sh
 tar -xzf groovypi-dev.tar.gz && cd groovypi
@@ -169,6 +172,10 @@ sudo bash install-dev.sh groovypi-kernel.tar.gz groovypi-receiver
 ```
 
 `sudo bash install-dev.sh --uninstall` goes back to the normal kernel.
+
+If you cannot reach the Pi after the restart, put the card in a PC. On the
+**bootfs** drive, delete `config.txt` and rename `config.txt.before-groovypi` to
+`config.txt`. The Pi then starts its normal kernel again, with Wi-Fi.
 
 The kernel boots from its own `groovypi/` folder on the boot partition through
 `os_prefix` in `config.txt`, so package updates cannot replace it.

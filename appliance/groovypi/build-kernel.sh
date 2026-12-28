@@ -18,7 +18,7 @@ out=$here/out
 
 [ "$(uname -s)" = Linux ] || die "the kernel can only be built on Linux"
 if [ "$(uname -m)" = aarch64 ]; then cross=; else cross=aarch64-linux-gnu-; fi
-need git make bc bison flex openssl perl depmod xz gzip "${cross}gcc" "${cross}ld"
+need git make gcc bc bison flex openssl perl depmod xz gzip "${cross}gcc" "${cross}ld"
 
 mkdir -p "$work" "$out"
 work=$(cd "$work" && pwd)

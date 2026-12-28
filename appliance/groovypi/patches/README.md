@@ -1,6 +1,7 @@
 # Kernel patches
 
-Our own changes to raspberrypi/linux, for the commit in `../versions.env`.
+Our own changes to raspberrypi/linux, for the commit in `../versions.env`
+(6.12.25, the same one Recalbox builds).
 `build-kernel.sh` applies every `*.patch` here.
 
 `0001` allows interlaced modes on the Pi 4's DPI output. The reasoning is in its
@@ -28,8 +29,7 @@ integer and 8 fractional bits, so at most 4095/256 = 15.996:
 
 - A parent must be below about 221 MHz to be divided this far. `plld_per` is
   normally 750 MHz on a Pi 4 and would give 46.9 MHz at the largest divisor. The
-  firmware sets `pllc_per`, so its rate is not in the source; the driver would
-  only pick it if it came closer than the crystal does.
+  driver skips `pllc_per` unless the clock already uses it.
 - Rounding the divisor to nearest gives the same 998 and 996. Rounding up gives
   999 and 997, which are further off (-590 and -678 ppm). So no change to the
   rounding would help.
@@ -44,6 +44,21 @@ The divisor has a fraction, so the hardware alternates between dividing by 3 and
 by 4. Edges can therefore be up to one crystal period (18.5 ns, a quarter of a
 pixel) from ideal. If vertical edges on the CRT look slightly rough, this is the
 first thing to suspect.
+
+### Why Recalbox has a clock patch and we do not
+
+Recalbox restores the rounding up of divisors that 8ca011ef4af4 removed. It does
+not affect which parent is accepted: the pinned driver already takes the closest
+rate, higher or lower. It only moves each divisor up by one, which helps some
+modes and hurts others:
+
+| Pixel clock | Used by | Pinned source | With Recalbox's patch |
+|---|---|---|---|
+| 13,846,000 Hz | our 480i | 998, +412 ppm | 999, -590 ppm |
+| 13,875,000 Hz | our 240p | 996, +326 ppm | 997, -678 ppm |
+| 13,054,080 Hz | Recalbox 480i | 1058, +926 ppm | 1059, -20 ppm |
+
+So it is right for Recalbox's own 480i mode, and would make both of ours worse.
 
 These figures come from the source and arithmetic, not from a measurement. On a
 running Pi, `/sys/kernel/debug/clk/dpi/clk_rate` shows the actual rate, and

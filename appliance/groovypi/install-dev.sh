@@ -6,8 +6,9 @@
 #   sudo bash install-dev.sh --uninstall
 #
 # Unlike the image, it leaves the card writable and does not touch users, SSH,
-# the hostname or the network. After it, the Pi has no console on any screen,
-# so SSH must already work.
+# the hostname or the wired network settings. It does turn Wi-Fi off, and the Pi
+# has no console on any screen afterwards, so SSH over the network cable is the
+# only way in.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -39,6 +40,12 @@ fi
 [ $# -eq 2 ] || die "usage: sudo bash install-dev.sh groovypi-kernel.tar.gz groovypi-receiver"
 [ -f "$1" ] || die "no such file: $1"
 check_arm64_binary "$2"
+# The new config.txt disables Wi-Fi. Without a working cable, the Pi could not be
+# reached after the restart.
+[ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" = 1 ] ||
+	die "no network cable is connected (eth0). This turns Wi-Fi off, so connect a cable first. Nothing was changed"
+[ -n "$(ip -o addr show dev eth0 scope global)" ] ||
+	die "the wired network (eth0) has no address yet. This turns Wi-Fi off, so the cable must work first. Nothing was changed"
 systemctl is-active --quiet ssh.service || systemctl is-active --quiet ssh.socket ||
 	die "SSH is not running. Turn it on first (sudo raspi-config): after this there is no console on screen"
 
