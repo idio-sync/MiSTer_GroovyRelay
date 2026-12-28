@@ -37,8 +37,10 @@ func TestBuildCommand_KeepsAudioAlignedAcrossGapsWithFFmpeg(t *testing.T) {
 		},
 		{
 			name: "1 s dropout",
-			makeAudio: []string{"-f", "lavfi", "-i", "sine=f=1000:r=48000:d=3",
-				"-af", "aselect='not(between(t,1,2))'"},
+			// Shift the second half 1 s later. Not aselect: in ffmpeg 8.0.1
+			// (Ubuntu 26.04) it keeps every frame, so there is no gap to fill.
+			makeAudio: []string{"-f", "lavfi", "-i", "sine=f=1000:r=48000:d=2",
+				"-af", "asetpts='PTS+gte(T,1)/TB'"},
 			wantTone:  []float64{0.5, 2.3, 2.7},
 			wantQuiet: []float64{1.3, 1.7},
 		},
