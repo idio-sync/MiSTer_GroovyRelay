@@ -6,7 +6,7 @@
     {{ template "adapter-field-row" (dict
       "Adapter" "dlna"
       "Field" .
-      "Values" $.Values
+      "Values" $.Values "Running" $.Running
     ) }}
     {{ end }}{{ end }}
   </div>
@@ -18,13 +18,17 @@
 {{- $val := index .Values $fd.Key -}}
 {{- $scope := adapterScopeWire $fd.ApplyScope -}}
 {{- $kind := fieldKindWire $fd.Kind -}}
-{{ field (dict
+{{- $args := dict
   "Name" $fd.Key
   "Type" $kind
   "Label" (settingsLabel $fd.Label)
   "Help" $fd.Help
   "Value" (adapterFieldValue $val $kind)
   "Scope" $scope
+  "Placeholder" $fd.Placeholder
+  "Options" (enumOptions $fd.Enum)
   "Adapter" .Adapter
-  "Required" $fd.Required) }}
+  "Required" $fd.Required -}}
+{{- if .Running }}{{ $_ := setKey $args "Running" (adapterFieldValue (index .Running $fd.Key) $kind) }}{{ end -}}
+{{ field $args }}
 {{- end -}}

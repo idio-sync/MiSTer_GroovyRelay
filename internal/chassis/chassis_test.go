@@ -319,6 +319,10 @@ func TestIdleSnapshot_AllFieldsPopulated(t *testing.T) {
 				UI:         config.UIConfig{HTTPPort: 32500},
 				Visualizer: config.VisualizerConfig{Mode: config.VisualizerModeStereoScope},
 			},
+			Running: config.BridgeConfig{
+				UI:         config.UIConfig{HTTPPort: 32500},
+				Visualizer: config.VisualizerConfig{Mode: config.VisualizerModeStereoScope},
+			},
 			Errors: map[string]string{},
 			// Restart-pending list key: identifies this bridge process.
 			BootStamp: cfg.StartedAt.UnixNano(),
@@ -5132,51 +5136,6 @@ func TestChassisCSS_ContainsSettingsHintRule(t *testing.T) {
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("chassis.css missing selector %q", want)
-		}
-	}
-}
-
-func TestSettingsDrawerJS_BridgeSelectorsNarrowedToDataField(t *testing.T) {
-	t.Parallel()
-	js, err := chassisStaticFS.ReadFile("static/settings-drawer.js")
-	if err != nil {
-		t.Fatalf("ReadFile settings-drawer.js: %v", err)
-	}
-	src := string(js)
-	for _, want := range []string{
-		`input.field-input[data-field]`,
-		`select.field-input[data-field]`,
-	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("settings-drawer.js missing narrowed selector %q", want)
-		}
-	}
-	for _, banned := range []string{
-		`'input.field-input'`,
-		`"input.field-input"`,
-		`'select.field-input'`,
-		`"select.field-input"`,
-	} {
-		if strings.Contains(src, banned) {
-			t.Errorf("settings-drawer.js still contains un-narrowed selector %q — adapter inputs would double-fire", banned)
-		}
-	}
-}
-
-func TestSettingsDrawerJS_HandlesAdapterAttribute(t *testing.T) {
-	t.Parallel()
-	jsBytes, err := chassisStaticFS.ReadFile("static/settings-drawer.js")
-	if err != nil {
-		t.Fatalf("ReadFile settings-drawer.js: %v", err)
-	}
-	js := string(jsBytes)
-	for _, want := range []string{
-		`button.switch[data-adapter]`,
-		`input.field-input[data-adapter]`,
-		`/ui/settings/adapter/`,
-	} {
-		if !strings.Contains(js, want) {
-			t.Errorf("settings-drawer.js missing %q", want)
 		}
 	}
 }

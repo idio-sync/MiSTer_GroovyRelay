@@ -67,27 +67,10 @@ function createHarness() {
   const handlers = new Map();
   const flashes = [];
   const timers = [];
-  const bodyClasses = new Set();
-  const pane = { dataset: { pane: 'sources' } };
-  const section = {
-    scrolled: 0,
-    closest: (selector) => (selector === '.settings-pane' ? pane : null),
-    scrollIntoView() { this.scrolled += 1; },
-  };
-  const tab = { clicks: 0, click() { this.clicks += 1; } };
+  const opened = [];
   const document = {
-    body: {
-      classList: {
-        add: (c) => bodyClasses.add(c),
-        contains: (c) => bodyClasses.has(c),
-      },
-    },
     querySelectorAll: (selector) => selector === '.source-cluster .lamp' ? lamps : [],
-    querySelector: (selector) => {
-      if (selector === '.settings-tab[data-tab="sources"]') return tab;
-      if (selector === '[data-adapter-section="plex"]' || selector === '[data-adapter-section="url"]') return section;
-      return null;
-    },
+    querySelector: () => null,
   };
   const window = {
     Chassis: {
@@ -96,6 +79,7 @@ function createHarness() {
           handlers.set(name, fn);
         },
       },
+      settings: { open: (id) => opened.push(id) },
       vfd: {
         flash(primary, secondary, tertiary) {
           flashes.push([primary, secondary, tertiary]);
@@ -122,7 +106,7 @@ function createHarness() {
 
   const expire = () => { while (timers.length) timers.shift()(); };
 
-  return { lamps, emit, flashes, bodyClasses, tab, section, expire };
+  return { lamps, emit, flashes, opened, expire };
 }
 
 const lamp = (h, id) => h.lamps.find((l) => l.getAttribute('data-source-id') === id);
@@ -212,7 +196,7 @@ test('pressing the on-air input key shows ON AIR and does not arm setup', () => 
   lamp(h, 'plex').click();
   assert.deepEqual(h.flashes[0], ['PLEX', 'ON AIR', '']);
   lamp(h, 'plex').click();
-  assert.equal(h.bodyClasses.has('settings-open'), false);
+  assert.deepEqual(h.opened, []);
 });
 
 test('a second press while the info is up opens that adapter in settings', () => {
@@ -220,9 +204,7 @@ test('a second press while the info is up opens that adapter in settings', () =>
   h.emit('source', { buttons: [{ label: 'PLEX', configured: true, casting: false }] });
   lamp(h, 'plex').click();
   lamp(h, 'plex').click();
-  assert.equal(h.bodyClasses.has('settings-open'), true);
-  assert.equal(h.tab.clicks, 1);
-  assert.equal(h.section.scrolled, 1);
+  assert.deepEqual(h.opened, ['plex']);
   assert.equal(h.flashes.length, 1, 'the second press opens setup instead of re-flashing');
 });
 
@@ -232,7 +214,7 @@ test('after the info times out a press flashes again instead of opening setup', 
   lamp(h, 'plex').click();
   h.expire();
   lamp(h, 'plex').click();
-  assert.equal(h.bodyClasses.has('settings-open'), false);
+  assert.deepEqual(h.opened, []);
   assert.equal(h.flashes.length, 2);
 });
 
@@ -270,6 +252,5 @@ test('the INPUT key says how to use it and opens the URL settings', () => {
   lamp(h, 'input').click();
   assert.deepEqual(h.flashes[0], ['INPUT', 'READY · PASTE A LINK OR PICK A FILE', 'PRESS AGAIN FOR SETUP']);
   lamp(h, 'input').click();
-  assert.equal(h.tab.clicks, 1);
-  assert.equal(h.section.scrolled, 1);
+  assert.deepEqual(h.opened, ['input']);
 });

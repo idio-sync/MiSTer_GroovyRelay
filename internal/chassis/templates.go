@@ -92,6 +92,8 @@ var templateFuncs = template.FuncMap{
 	"isStreamsBytesField":     isStreamsBytesField,
 	"settingsLabel":           settingsLabel,
 	"adapterBytesUnit":        adapterBytesUnit,
+	"enumOptions":             enumOptions,
+	"setKey":                  func(m map[string]any, k string, v any) string { m[k] = v; return "" },
 	"dspKnobAngle": func(value, min, max any) int {
 		v, lo, hi := dspToFloat(value), dspToFloat(min), dspToFloat(max)
 		if hi == lo {
@@ -460,12 +462,16 @@ func fieldHelper(args map[string]any) template.HTML {
 	help := get("Help")
 	value := get("Value")
 	placeholder := get("Placeholder")
+	adapter := get("Adapter")
 	scope := get("Scope")
+	stops := settingsStops(adapter, scope)
+	if scope == "recast" && stops == "" {
+		scope = "next" // nothing is stopped: it waits for the next cast
+	}
 	unit := get("Unit")
 	bytesUnit := get("BytesUnit")
 	inputWidth := get("InputWidth")
 	errMsg := get("Error")
-	adapter := get("Adapter")
 	rowEnd := get("RowEnd")
 	var rangeAttr string
 	for _, k := range []string{"Min", "Max", "Step"} {
@@ -503,6 +509,12 @@ func fieldHelper(args map[string]any) template.HTML {
 		a11yAttr += fmt.Sprintf(` aria-describedby="%s-h"`, ctrlID)
 	}
 	identAttr += a11yAttr
+	if stops != "" {
+		identAttr += fmt.Sprintf(` data-stops="%s"`, stops)
+	}
+	if running, ok := args["Running"].(string); ok && scope == "reboot" {
+		identAttr += fmt.Sprintf(` data-running="%s"`, html.EscapeString(running))
+	}
 
 	// Label cell.
 	var labelHTML string
@@ -617,6 +629,46 @@ func fieldHelper(args map[string]any) template.HTML {
 
 	return template.HTML(fmt.Sprintf(`<div class="%s">%s%s%s%s</div>`,
 		rowClass, labelHTML, middleHTML, errHTML, scopeHTML))
+}
+
+// settingsStops says what saving a restart-the-cast setting ends right away:
+// "any" cast, only the source's "own", or "" when nothing is stopped and the
+// change waits for the next cast. It mirrors the savers: BridgeSaver and the
+// Plex adapter call DropActiveCast; Spotify, AirPlay and Torrent end only
+// their own session; Jellyfin and Streams leave a running cast alone.
+func settingsStops(adapter, scope string) string {
+	if scope != "recast" {
+		return ""
+	}
+	switch adapter {
+	case "", "plex":
+		return "any"
+	case "spotify", "airplay", "torrent":
+		return "own"
+	}
+	return ""
+}
+
+// enumOptions turns an adapter field's allowed values into select options.
+func enumOptions(values []string) []map[string]any {
+	out := make([]map[string]any, 0, len(values))
+	for _, v := range values {
+		label := enumLabels[v]
+		if label == "" {
+			label = v
+		}
+		out = append(out, map[string]any{"Value": v, "Label": label})
+	}
+	return out
+}
+
+// enumLabels names the wire values that are not self-explanatory.
+var enumLabels = map[string]string{
+	"monitor":     "Play on MiSTer",
+	"visual_only": "Visualizer only",
+	"96":          "96 kbps",
+	"160":         "160 kbps",
+	"320":         "320 kbps",
 }
 
 // fieldControlID derives a stable, document-unique element id for a

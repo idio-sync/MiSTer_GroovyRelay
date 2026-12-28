@@ -4,15 +4,15 @@
   <div class="source-body" id="source-torrent-body" hidden>
   {{/* Everyday fields first; transfer limits and timeouts fold away. */}}
   {{ range .Fields }}{{ if or (eq .Key "traffic_acknowledged") (eq .Key "download_dir") (eq .Key "keep_completed") }}
-    {{ template "adapter-field-row" (dict "Adapter" "torrent" "Field" . "Values" $.Values) }}
+    {{ template "adapter-field-row" (dict "Adapter" "torrent" "Field" . "Values" $.Values "Running" $.Running) }}
   {{ end }}{{ end }}
   <details class="settings-more">
     <summary>Limits &amp; timeouts</summary>
     {{ range .Fields }}{{ if not (or (eq .Key "enabled") (eq .Key "traffic_acknowledged") (eq .Key "download_dir") (eq .Key "keep_completed")) }}
       {{ if eq .Key "max_cache_bytes" }}
-        {{ template "adapter-field-row-bytes" (dict "Adapter" "torrent" "Field" . "Values" $.Values) }}
+        {{ template "adapter-field-row-bytes" (dict "Adapter" "torrent" "Field" . "Values" $.Values "Running" $.Running) }}
       {{ else }}
-        {{ template "adapter-field-row" (dict "Adapter" "torrent" "Field" . "Values" $.Values) }}
+        {{ template "adapter-field-row" (dict "Adapter" "torrent" "Field" . "Values" $.Values "Running" $.Running) }}
       {{ end }}
     {{ end }}{{ end }}
   </details>

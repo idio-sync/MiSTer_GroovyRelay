@@ -247,7 +247,10 @@
     };
     for (const [name, value] of Object.entries(map)) {
       const input = root.querySelector(`input[name="${name}"]`);
-      if (input && doc.activeElement !== input) input.value = String(value);
+      if (!input || doc.activeElement === input) continue;
+      input.value = String(value);
+      const s = settings();
+      if (s.markSaved) s.markSaved(input);
     }
   }
 

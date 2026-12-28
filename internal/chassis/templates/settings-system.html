@@ -10,19 +10,19 @@
     <div class="settings-warn" role="alert">{{ .CPUWarning }}</div>
     {{- end }}
     {{ field (dict
-      "Name" "ui_http_port" "Type" "number" "Label" "HTTP port"
+      "Name" "ui_http_port" "Running" (itoa .Running.UI.HTTPPort) "Type" "number" "Label" "HTTP port"
       "Help" "Serves this UI and Plex Companion on one listener."
       "Value" (itoa .Bridge.UI.HTTPPort)
       "Scope" "reboot"
       "Error" (errOf .Errors "ui_http_port")) }}
     {{ field (dict
-      "Name" "host_ip" "Type" "text" "Label" "Host IP"
+      "Name" "host_ip" "Running" .Running.HostIP "Type" "text" "Label" "Host IP"
       "Help" "LAN IP advertised to Plex. Leave blank to auto-detect."
       "Value" .Bridge.HostIP "Placeholder" "auto-detect"
       "Scope" "reboot"
       "Error" (errOf .Errors "host_ip")) }}
     {{ field (dict
-      "Name" "data_dir" "Type" "path" "Label" "Data directory"
+      "Name" "data_dir" "Running" .Running.DataDir "Type" "path" "Label" "Data directory"
       "Help" "Where plex.json and other persistent state live. Leave empty for the OS default."
       "Value" .Bridge.DataDir "Placeholder" "OS default"
       "Scope" "reboot"

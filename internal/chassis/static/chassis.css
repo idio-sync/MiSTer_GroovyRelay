@@ -6249,6 +6249,17 @@ body.receiver .field-row .field-err {
   font: 500 10px 'Inter', sans-serif;
   letter-spacing: 0.02em;
 }
+/* Asked in place before a save that would end what is playing. */
+body.receiver .field-row .field-ask {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+body.receiver .field-row .field-ask p { margin: 0; flex: 1 1 100%; }
 body.receiver .field-row .field-err::before {
   content: '⚠ ';
 }

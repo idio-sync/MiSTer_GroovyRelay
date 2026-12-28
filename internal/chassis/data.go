@@ -3,6 +3,7 @@ package chassis
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -535,6 +536,7 @@ func formatHistoryAge(now, lastPlayed time.Time) string {
 type SettingsData struct {
 	Open                          bool
 	Bridge                        config.BridgeConfig
+	Running                       config.BridgeConfig // what the bridge started with; Bridge is what is on disk
 	Errors                        map[string]string
 	AdapterCount                  int
 	SourceAdapterCount            int                    // Sources tab badge: AdapterCount minus the Streams catalog (own tab)
@@ -563,6 +565,7 @@ type AdapterPaneData struct {
 	Hint      string
 	Fields    []adapters.FieldDef
 	Values    map[string]any
+	Running   map[string]any // Values as they were when the bridge started
 	Providers []AdapterProviderRow
 	Linkable  bool     // 4E — render the Account sub-section for this pane
 	LinkView  LinkView // 4E — valid only when Linkable is true
@@ -773,6 +776,24 @@ func buildCatalogData(cat []adapters.CatalogProvider, presets [12]adapters.Prese
 	return data
 }
 
+// settingsAdapterNames are the adapters with a settings pane.
+var settingsAdapterNames = []string{"dlna", "spotify", "airplay", "torrent", "streams", "plex", "jellyfin", "url", "localfiles"}
+
+// adapterValues reads every adapter's current settings. New calls it once at
+// startup: a later difference is a change still waiting for a restart.
+func adapterValues(saver AdapterSettingsSaver) map[string]map[string]any {
+	if saver == nil {
+		return nil
+	}
+	out := map[string]map[string]any{}
+	for _, name := range settingsAdapterNames {
+		if values, ok := saver.Current(name); ok {
+			out[name] = maps.Clone(values)
+		}
+	}
+	return out
+}
+
 // settingsDataFromConfig reads the bridge config from the BridgeSettingsSaver
 // when wired (production), or falls back to startup cfg.Bridge for offline
 // tests / nil-saver render paths. It is the single production entry point for
@@ -786,6 +807,7 @@ func settingsDataFromConfig(cfg Config) SettingsData {
 		bridge = cfg.BridgeSaver.Current()
 	}
 	data := buildSettingsData(bridge, cfg.Registry, cfg.StreamsCatalogViewer, cfg.CatalogManager)
+	data.Running = cfg.Bridge
 	if !cfg.StartedAt.IsZero() {
 		data.BootStamp = cfg.StartedAt.UnixNano()
 	}
@@ -794,17 +816,18 @@ func settingsDataFromConfig(cfg Config) SettingsData {
 	// so 4A/4B/4C configs (no saver wired) leave data.Adapters nil, preserving
 	// the prior package-builder behavior exactly.
 	if saver := cfg.AdapterSettingsSaver; saver != nil {
-		for _, name := range []string{"dlna", "spotify", "airplay", "torrent", "streams", "plex", "jellyfin", "url", "localfiles"} {
+		for _, name := range settingsAdapterNames {
 			fields, ok := saver.Fields(name)
 			if !ok {
 				continue
 			}
 			values, _ := saver.Current(name)
 			pane := AdapterPaneData{
-				Name:   name,
-				Hint:   buildAdapterHint(cfg, name, values),
-				Fields: fields,
-				Values: values,
+				Name:    name,
+				Hint:    buildAdapterHint(cfg, name, values),
+				Fields:  fields,
+				Values:  values,
+				Running: cfg.runningAdapterValues[name],
 			}
 			if name == "streams" {
 				pane.Providers = buildStreamsProviderRows(cfg)

@@ -164,15 +164,8 @@
   }
 
   function openSetup(id) {
-    document.body.classList.add('settings-open');
-    const section = document.querySelector(`[data-adapter-section="${id === 'input' ? 'url' : id}"]`);
-    // The section says which tab it lives on (STREAMS has one of its own).
-    const pane = section && section.closest('.settings-pane');
-    const tab = document.querySelector(`.settings-tab[data-tab="${pane ? pane.dataset.pane : 'sources'}"]`);
-    if (tab && typeof tab.click === 'function') tab.click();
-    if (section && typeof section.scrollIntoView === 'function') {
-      section.scrollIntoView({ block: 'start' });
-    }
+    const settings = window.Chassis.settings;
+    if (settings && settings.open) settings.open(id);
   }
 
   function onKey(el) {

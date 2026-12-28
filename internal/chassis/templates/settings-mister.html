@@ -8,19 +8,19 @@
   <div class="settings-section">
     <h4>Connection</h4>
     {{ field (dict
-      "Name" "mister_host" "Type" "text" "Label" "Host"
+      "Name" "mister_host" "Running" .Running.MiSTer.Host "Type" "text" "Label" "Host"
       "Help" "IP or hostname of your MiSTer on the LAN."
       "Value" .Bridge.MiSTer.Host
       "Scope" "reboot"
       "Error" (errOf .Errors "mister_host")) }}
     {{ field (dict
-      "Name" "mister_port" "Type" "number" "Label" "Port"
+      "Name" "mister_port" "Running" (itoa .Running.MiSTer.Port) "Type" "number" "Label" "Port"
       "Help" "UDP port the MiSTer's Groovy core listens on."
       "Value" (itoa .Bridge.MiSTer.Port)
       "Scope" "reboot"
       "Error" (errOf .Errors "mister_port")) }}
     {{ field (dict
-      "Name" "mister_source_port" "Type" "number" "Label" "Source port"
+      "Name" "mister_source_port" "Running" (itoa .Running.MiSTer.SourcePort) "Type" "number" "Label" "Source port"
       "Help" "The bridge's own UDP port. Keep it fixed: the MiSTer treats a new port as a new sender."
       "Value" (itoa .Bridge.MiSTer.SourcePort)
       "Scope" "reboot"

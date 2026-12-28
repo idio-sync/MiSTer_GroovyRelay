@@ -55,7 +55,7 @@
     <label>Skip for direct-stream providers <span class="help">Toonami Aftermath and similar live feeds bypass the cache. Safer for origins with strict policies.</span></label>
     <button class="switch{{ if .DirectStreamHLSBufferDisabled }} on{{ end }}"
             type="button"
-            data-catalog-direct-hls
+            data-catalog-direct-hls data-stops="own"
             aria-label="Skip the HLS buffer for direct-stream providers"
             aria-pressed="{{ .DirectStreamHLSBufferDisabled }}"></button>
     <span class="scope recast">RECAST</span>

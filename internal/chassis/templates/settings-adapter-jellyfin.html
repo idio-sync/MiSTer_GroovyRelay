@@ -4,7 +4,7 @@
   <div class="source-body" id="source-jellyfin-body" hidden>
     {{ if .Linkable }}{{ template "settings-link" .LinkView }}{{ end }}
     {{ range .Fields }}{{ if ne .Key "enabled" }}
-    {{ template "adapter-field-row" (dict "Adapter" "jellyfin" "Field" . "Values" $.Values) }}
+    {{ template "adapter-field-row" (dict "Adapter" "jellyfin" "Field" . "Values" $.Values "Running" $.Running) }}
     {{ end }}{{ end }}
   </div>
 </section>

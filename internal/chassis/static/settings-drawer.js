@@ -125,8 +125,24 @@
     });
   });
 
+  // openSection opens settings at one source's fields (the lamp shortcut).
+  function openSection(id) {
+    const section = drawer.querySelector(`[data-adapter-section="${id === 'input' ? 'url' : id}"]`);
+    const pane = section && section.closest('.settings-pane');
+    const tab = tabs.find((t) => t.dataset.tab === (pane ? pane.dataset.pane : 'sources'));
+    setOpen(true, { focus: false });
+    if (tab) activateTab(tab, !section);
+    const toggle = section && section.querySelector('[data-source-toggle]');
+    if (toggle) {
+      sourceToggles.forEach((other) => setSourceOpen(other, other === toggle));
+      toggle.focus({ preventScroll: true });
+    }
+    // After setOpen's own scroll, once the panel has its height.
+    if (section) setTimeout(() => section.scrollIntoView({ block: 'start' }), 120);
+  }
+
   window.Chassis = window.Chassis || {};
-  window.Chassis.settings = {}; // shared namespace for sub-modules
+  window.Chassis.settings = { open: openSection }; // shared namespace for sub-modules
 
   // Notify setup.js that a setting was saved; setup.js uses this to refresh
   // the first-run checklist status after bridge/adapter field saves.
@@ -134,27 +150,57 @@
     document.dispatchEvent(new CustomEvent('chassis:settings-saved'));
   }
 
-  // Save helper: POSTs one field-value pair, returns parsed JSON or null
-  // on network error.
-  async function saveField(name, value) {
-    const form = new URLSearchParams();
-    form.set(name, value);
-    let res;
-    try {
-      res = await fetch('/ui/settings/bridge', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: form.toString(),
-      });
-    } catch (err) {
-      console.warn('settings save network error:', err);
-      return { netErr: true };
-    }
-    let body = {};
-    try { body = await res.json(); } catch (e) { /* leave empty */ }
-    return { status: res.status, body };
+  // ─── Controls ─────────────────────────────────────────────────────────────
+  // Every setting is one element: an input, a select, a switch button or a
+  // radio group (.seg). read/write hide the difference; saved holds what the
+  // bridge last accepted, so an untouched field is never posted and a
+  // refused change can be put back.
+  const CONTROL = '[data-field], [data-adapter], [data-catalog-provider], [data-catalog-direct-hls]';
+  const saved = new Map();
+
+  function keyOf(el) {
+    return el.dataset.field || el.dataset.key || el.getAttribute('name') || el.dataset.catalogField || '';
   }
+  function isSwitch(el) { return el.classList.contains('switch'); }
+  function isChoice(el) { return isSwitch(el) || el.tagName === 'SELECT' || el.classList.contains('seg'); }
+  function read(el) {
+    if (isSwitch(el)) return el.classList.contains('on') ? 'true' : 'false';
+    if (el.classList.contains('seg')) {
+      const on = Array.from(el.querySelectorAll('input')).find((r) => r.checked);
+      return on ? on.value : '';
+    }
+    return el.value;
+  }
+  function write(el, value) {
+    if (isSwitch(el)) {
+      el.classList.toggle('on', value === 'true');
+      el.setAttribute('aria-pressed', value);
+    } else if (el.classList.contains('seg')) {
+      el.querySelectorAll('input').forEach((r) => { r.checked = r.value === value; });
+    } else {
+      el.value = value;
+    }
+  }
+  // Byte ceilings edit in MB/GB while the wire value stays raw bytes. A blank
+  // or non-numeric value goes through unchanged so the bridge explains it.
+  function wireValue(el, value) {
+    const scale = Number(el.dataset.bytesScale);
+    const human = parseFloat(value);
+    return scale && Number.isFinite(human) ? String(Math.round(human * scale)) : value;
+  }
+  function endpoint(el) {
+    if (el.hasAttribute('data-catalog-direct-hls')) {
+      return ['/ui/settings/catalog/direct-stream-hls-buffer', 'disabled'];
+    }
+    if (el.dataset.catalogProvider) {
+      return [`/ui/settings/catalog/provider/${encodeURIComponent(el.dataset.catalogProvider)}`, keyOf(el)];
+    }
+    if (el.dataset.adapter) {
+      return [`/ui/settings/adapter/${encodeURIComponent(el.dataset.adapter)}`, keyOf(el)];
+    }
+    return ['/ui/settings/bridge', keyOf(el)];
+  }
+  drawer.querySelectorAll(CONTROL).forEach((el) => saved.set(el, read(el)));
 
   function findRow(input) {
     let el = input;
@@ -162,17 +208,7 @@
     return el;
   }
 
-  // Field error painting + clearing by bridge field name (bridge keys are
-  // unique in the drawer). The message lands inside the row, right after
-  // the control, matching the server-rendered .field-err position.
-  function clearFieldError(name) {
-    const input = drawer.querySelector(`[name="${name}"]`);
-    if (input) clearFieldErrorOn(input);
-  }
-  function paintFieldError(name, msg) {
-    const input = drawer.querySelector(`[name="${name}"]`);
-    if (input) paintFieldErrorOn(input, msg);
-  }
+  // Field errors land inside the row, right after the control.
   function clearFieldErrorOn(el) {
     const row = findRow(el);
     if (!row) return;
@@ -192,13 +228,6 @@
     }
     err.textContent = msg;
   }
-  function markHasValue(name, value) {
-    const input = drawer.querySelector(`[name="${name}"]`);
-    if (!input) return;
-    if (value !== '') input.classList.add('has-value');
-    else input.classList.remove('has-value');
-  }
-
   // Drawer-local notice slot (#settings-notice).
   const notice = document.getElementById('settings-notice');
   let noticeTimer = null;
@@ -274,48 +303,31 @@
     announce(`${labelFor(el)} saved`);
   }
 
-  // Restart-pending list. REBOOT-scope saves land in config.toml but only
-  // load on the next bridge start, so the drawer keeps a standing list
-  // instead of a 5-second toast. Keyed by the bridge's boot stamp: it
-  // survives a reload, and a restarted bridge (new stamp) starts clean.
+  // Restart reminder. A setting that only loads at startup carries the value
+  // the bridge is running with (data-running), so the list is simply every
+  // saved value that differs: it survives a reload, and clears when the
+  // bridge restarts or the old value is put back. A reset to defaults has no
+  // single field, so it is remembered for this boot.
   const restartBar = document.getElementById('settings-restart');
   const restartList = document.getElementById('settings-restart-list');
-  const restartDismiss = document.getElementById('settings-restart-dismiss');
-  const RESTART_KEY = 'chassis.settings.restartPending';
+  const RESET_KEY = 'chassis.settings.resetPending';
   const bootStamp = drawer.getAttribute('data-boot') || '';
-  function loadPendingRestart() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(RESTART_KEY) || 'null');
-      if (saved && saved.boot === bootStamp && Array.isArray(saved.fields)) return saved.fields;
-    } catch (_) { /* storage unavailable or corrupt: start empty */ }
-    return [];
+  let resetPending = false;
+  try { resetPending = localStorage.getItem(RESET_KEY) === bootStamp; } catch (_) { /* storage unavailable */ }
+  function noteReset() {
+    resetPending = true;
+    try { localStorage.setItem(RESET_KEY, bootStamp); } catch (_) { /* best effort */ }
+    renderPendingRestart();
   }
-  let pendingRestart = loadPendingRestart();
-  function storePendingRestart() {
-    try {
-      if (pendingRestart.length) {
-        localStorage.setItem(RESTART_KEY, JSON.stringify({ boot: bootStamp, fields: pendingRestart }));
-      } else {
-        localStorage.removeItem(RESTART_KEY);
-      }
-    } catch (_) { /* best effort */ }
+  function pendingRestart() {
+    return Array.from(drawer.querySelectorAll('[data-running]'))
+      .filter((el) => saved.has(el) && saved.get(el) !== el.dataset.running);
   }
   function renderPendingRestart() {
     if (!restartBar) return;
-    restartBar.hidden = pendingRestart.length === 0;
-    if (restartList) restartList.textContent = pendingRestart.join(', ') + '.';
-  }
-  function notePendingRestart(label) {
-    if (!pendingRestart.includes(label)) pendingRestart.push(label);
-    storePendingRestart();
-    renderPendingRestart();
-  }
-  if (restartDismiss) {
-    restartDismiss.addEventListener('click', () => {
-      pendingRestart = [];
-      storePendingRestart();
-      renderPendingRestart();
-    });
+    const names = resetPending ? ['All settings (reset to defaults)'] : pendingRestart().map(labelFor);
+    restartBar.hidden = names.length === 0;
+    if (restartList) restartList.textContent = names.join(', ') + '.';
   }
   renderPendingRestart();
   function clearNotice() {
@@ -326,178 +338,169 @@
     if (noticeTimer) { clearTimeout(noticeTimer); noticeTimer = null; }
   }
 
-  // SkipEmpty guard: capture-phase blur listener on inputs flagged with
-  // data-skip-empty="true" (today: only mister_ssh_password). When the
-  // value is empty, stop propagation so the 4A bubble-phase blur handler
-  // never fires the no-op POST. Server-side overlay still applies
-  // preserve-on-empty as defence in depth.
-  drawer.querySelectorAll('input.field-input[data-skip-empty="true"]').forEach(el => {
-    el.addEventListener('blur', evt => {
-      if (el.value === '') evt.stopImmediatePropagation();
-    }, true); // capture phase — runs before the bubble-phase handler below
-  });
-
-  // Wire blur on text/number/password/path inputs; change on selects.
-  drawer.querySelectorAll('input.field-input[data-field], select.field-input[data-field]').forEach(el => {
-    const evt = el.tagName === 'SELECT' ? 'change' : 'blur';
-    el.addEventListener(evt, async () => {
-      const name = el.name;
-      if (!name) return;
-      clearFieldError(name);
-      // Byte-ceiling inputs edit in a human unit (MB/KB) but the wire value is
-      // raw bytes; data-bytes-scale carries the multiplier. Convert before POST
-      // so the server still validates/stores bytes. A blank or non-numeric
-      // value is posted unchanged so the server returns its own range error,
-      // keeping these fields consistent with the other numeric inputs.
-      let wireValue = el.value;
-      const bytesScale = el.dataset.bytesScale;
-      if (bytesScale && el.value.trim() !== '') {
-        const human = parseFloat(el.value);
-        if (Number.isFinite(human)) {
-          wireValue = String(Math.round(human * Number(bytesScale)));
-        }
-      }
-      const result = await saveField(name, wireValue);
-      if (!result) return;
-      if (result.netErr) {
-        paintFieldError(name, 'Not saved: the bridge could not be reached.');
-        showNotice('NETWORK ERROR', 'err');
-        return;
-      }
-      const { status, body } = result;
-      if (status >= 200 && status < 300 && body.ok) {
-        markHasValue(name, el.value);
-        clearNotice();
-        notifySettingsSaved();
-        flashSaved(el);
-        if (body.scope === 'reboot') notePendingRestart(labelFor(el));
-        return;
-      }
-      if (body && body.errors) {
-        for (const fname of Object.keys(body.errors)) {
-          paintFieldError(fname, body.errors[fname]);
-        }
-        return;
-      }
-      if (body && body.chip) {
-        showNotice(body.chip, 'err');
-        paintFieldError(name, body.chip);
-        return;
-      }
-      paintFieldError(name, 'save failed');
+  // ─── Playback ─────────────────────────────────────────────────────────────
+  // Some settings can only apply by ending a cast. data-stops says whose:
+  // "any" (bridge and Plex settings) or "own" (that source's).
+  let onAir = null;
+  if (window.Chassis.events && window.Chassis.events.subscribe) {
+    window.Chassis.events.subscribe('transport', (ev) => {
+      let data = {};
+      try { data = JSON.parse(ev.data); } catch (_) { return; }
+      const active = data.state && data.state !== 'stopped' && data.state !== 'idle';
+      onAir = active ? { source: data.source || '', ref: data.adapterRef || '' } : null;
     });
-  });
+  }
+  function stopsPlayback(el) {
+    const stops = el.dataset.stops;
+    if (!stops || !onAir) return false;
+    if (stops === 'any') return true;
+    const own = el.dataset.adapter || 'streams';
+    return onAir.source === own || onAir.ref.startsWith(own + ':');
+  }
 
-  // Switch click handler: optimistic toggle, revert on 4xx.
-  drawer.querySelectorAll('button.switch[data-field]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      if (btn.disabled) return;
-      const name = btn.dataset.field;
-      const next = !btn.classList.contains('on');
-      btn.classList.toggle('on', next);
-      btn.setAttribute('aria-pressed', next ? 'true' : 'false');
-      clearFieldError(name);
-      const result = await saveField(name, next ? 'true' : 'false');
-      if (!result) return;
-      if (result.netErr) {
-        // Revert.
-        btn.classList.toggle('on', !next);
-        btn.setAttribute('aria-pressed', !next ? 'true' : 'false');
-        showNotice('NETWORK ERROR', 'err');
-        return;
-      }
-      const { status, body } = result;
-      if (status >= 200 && status < 300 && body.ok) {
-        flashSaved(btn);
-        if (body.scope === 'reboot') notePendingRestart(labelFor(btn));
-        return;
-      }
-      // Revert + paint error.
-      btn.classList.toggle('on', !next);
-      btn.setAttribute('aria-pressed', !next ? 'true' : 'false');
-      if (body && body.errors && body.errors[name]) {
-        paintFieldError(name, body.errors[name]);
-      } else if (body && body.chip) {
-        showNotice(body.chip, 'err');
-        paintFieldError(name, body.chip);
-      } else {
-        paintFieldError(name, 'save failed');
-      }
+  function closeAsk(el) {
+    const row = findRow(el);
+    const box = row && row.querySelector('.field-ask');
+    if (box) box.remove();
+  }
+  function ask(el) {
+    closeAsk(el);
+    const text = "Saving this stops what's playing.";
+    const box = document.createElement('div');
+    box.className = 'field-ask';
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'Confirm change');
+    const line = document.createElement('p');
+    line.textContent = text;
+    const yes = document.createElement('button');
+    yes.className = 'action-btn primary';
+    yes.type = 'button';
+    yes.textContent = 'Save and stop';
+    yes.addEventListener('click', () => commit(el, true));
+    const no = document.createElement('button');
+    no.className = 'action-btn';
+    no.type = 'button';
+    no.textContent = 'Keep playing';
+    no.addEventListener('click', () => {
+      write(el, saved.get(el));
+      closeAsk(el);
+      if (el.focus) el.focus();
     });
-  });
+    box.append(line, yes, no);
+    el.insertAdjacentElement('afterend', box);
+    announce(`${text} Choose Save and stop, or Keep playing.`);
+  }
 
-  // 4C: provider-row switches. The catalog switches deliberately use
-  // data-catalog-field instead of data-field so the existing 4A bridge
-  // switch handler at this same file's button.switch[data-field] selector
-  // does NOT match — otherwise both handlers would fire on click and
-  // the 4A path would POST a stray enabled=true to /ui/settings/bridge.
-  drawer.querySelectorAll('button.switch[data-catalog-provider]').forEach(el => {
-    el.addEventListener('click', async () => {
-      if (el.disabled) return;
-      const id = el.dataset.catalogProvider;
-      const field = el.dataset.catalogField;
-      const next = !el.classList.contains('on');
-      el.classList.toggle('on', next);
-      el.setAttribute('aria-pressed', next ? 'true' : 'false');
-      const form = new URLSearchParams();
-      form.set(field, next ? 'true' : 'false');
-      let body = {};
-      try {
-        const res = await fetch(`/ui/settings/catalog/provider/${encodeURIComponent(id)}`, {
-          method: 'POST', body: form, credentials: 'same-origin'
-        });
-        body = await res.json().catch(() => ({}));
-        if (res.ok && body.ok) { flashSaved(el); return; }
-      } catch (_) {
-        body = { chip: 'NETWORK ERROR' };
-      }
-      // Revert optimistic toggle.
-      el.classList.toggle('on', !next);
-      el.setAttribute('aria-pressed', !next ? 'true' : 'false');
-      if (body.errors) {
-        showNotice('BAD INPUT', 'err');
-      } else if (body.error) {
-        showNotice(body.error, 'err');
-      } else if (body.chip) {
-        showNotice(body.chip, 'err');
-      } else {
-        showNotice('WRITE FAILED', 'err');
-      }
-    });
-  });
-
-  // 4C: global HLS-override switch — single switch under the "Per-provider
-  // HLS buffer override" section. Flips hls_buffer_disabled on every Live
-  // provider in one save (server side). Same optimistic-toggle pattern
-  // as the per-provider switches.
-  const directHlsBtn = drawer.querySelector('button.switch[data-catalog-direct-hls]');
-  if (directHlsBtn) directHlsBtn.addEventListener('click', async () => {
-    if (directHlsBtn.disabled) return;
-    const next = !directHlsBtn.classList.contains('on');
-    directHlsBtn.classList.toggle('on', next);
-    directHlsBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
+  // ─── Saving ───────────────────────────────────────────────────────────────
+  // commit saves one control. A second change while the first is on its way
+  // waits its turn, so the last value always wins.
+  const saving = new Set();
+  const again = new Set();
+  async function commit(el, confirmed) {
+    if (saving.has(el)) { again.add(el); return; }
+    const value = read(el);
+    closeAsk(el);
+    if (value === saved.get(el)) { clearFieldErrorOn(el); return; }
+    if (!confirmed && stopsPlayback(el)) { ask(el); return; }
+    saving.add(el);
+    const [url, key] = endpoint(el);
     const form = new URLSearchParams();
-    form.set('disabled', next ? 'true' : 'false');
-    let body = {};
+    form.set(key, wireValue(el, value));
+    let res = {};
     try {
-      const res = await fetch('/ui/settings/catalog/direct-stream-hls-buffer', {
-        method: 'POST', body: form, credentials: 'same-origin'
+      const r = await fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
       });
-      body = await res.json().catch(() => ({}));
-      if (res.ok && body.ok) { flashSaved(directHlsBtn); return; }
-    } catch (_) {
-      body = { chip: 'NETWORK ERROR' };
+      res = await r.json().catch(() => ({}));
+    } catch (err) {
+      res = { chip: 'NETWORK ERROR' };
     }
-    directHlsBtn.classList.toggle('on', !next);
-    directHlsBtn.setAttribute('aria-pressed', !next ? 'true' : 'false');
-    if (body.errors) {
-      showNotice('BAD INPUT', 'err');
-    } else if (body.chip) {
-      showNotice(body.chip, 'err');
+    saving.delete(el);
+    if (res.ok) {
+      markSaved(el, value);
+      flashSaved(el);
     } else {
-      showNotice('WRITE FAILED', 'err');
+      showSaveFailure(el, res);
     }
+    if (again.delete(el)) commit(el);
+  }
+
+  function markSaved(el, value) {
+    if (el.getAttribute('type') === 'password') {
+      // Never keep a password on screen; the placeholder says one is stored.
+      el.value = '';
+      value = '';
+      el.setAttribute('placeholder', '••••••••');
+    }
+    saved.set(el, value);
+    if (!isChoice(el)) el.classList.toggle('has-value', value !== '');
+    clearFieldErrorOn(el);
+    clearNotice();
+    syncSourceStatus(el);
+    renderPendingRestart();
+    notifySettingsSaved();
+  }
+
+  function showSaveFailure(el, res) {
+    // A switch or a choice shows what is in force, never a refused value. A
+    // typed value stays, so it can be corrected.
+    if (isChoice(el)) write(el, saved.get(el));
+    const errors = res.errors || {};
+    if (errors[keyOf(el)]) {
+      paintFieldErrorOn(el, errors[keyOf(el)]);
+      return;
+    }
+    // Refused over another field, e.g. enabling Jellyfin before its server
+    // address is set: mark that field and say why, so a switch never snaps
+    // back unexplained.
+    const lines = Object.entries(errors).map(([key, msg]) => {
+      const other = el.dataset.adapter
+        ? drawer.querySelector(`[data-adapter="${CSS.escape(el.dataset.adapter)}"][name="${CSS.escape(key)}"]`)
+        : drawer.querySelector(`[data-field="${CSS.escape(key)}"]`);
+      if (other) paintFieldErrorOn(other, msg);
+      return `${other ? labelFor(other) : key}: ${msg}`;
+    });
+    const why = lines.join(' · ') || noticeText(res.chip || res.error || 'WRITE FAILED');
+    showNotice(why, 'err');
+    if (!lines.length && !isSwitch(el)) paintFieldErrorOn(el, why);
+  }
+
+  function controlOf(ev) {
+    const el = ev.target && ev.target.closest && ev.target.closest(CONTROL);
+    return el && saved.has(el) ? el : null;
+  }
+  document.addEventListener('change', (ev) => {
+    const el = controlOf(ev);
+    if (el && isChoice(el)) commit(el);
   });
+  document.addEventListener('blur', (ev) => {
+    const el = controlOf(ev);
+    if (el && !isChoice(el)) commit(el);
+  }, true);
+  document.addEventListener('keydown', (ev) => {
+    const el = ev.key === 'Enter' ? controlOf(ev) : null;
+    if (el && !isChoice(el)) commit(el);
+  });
+  document.addEventListener('click', (ev) => {
+    const el = controlOf(ev);
+    if (!el || !isSwitch(el) || el.disabled) return;
+    ev.preventDefault();
+    write(el, read(el) === 'true' ? 'false' : 'true');
+    commit(el);
+  });
+
+  // A Sources card header shows the server-rendered status (e.g.
+  // "CAST · LISTENING") beside its enable switch; keep the two in step
+  // after a toggle instead of leaving the header stale until reload.
+  function syncSourceStatus(el) {
+    const head = isSwitch(el) && el.closest('.source-head');
+    const status = head && head.querySelector('[data-source-status]');
+    if (!status) return;
+    status.textContent = status.textContent.replace(/LISTENING|DISABLED/, read(el) === 'true' ? 'LISTENING' : 'DISABLED');
+  }
 
   // Probe action: single-flight, renders result into #probe-mister-result.
   const probeBtn = document.getElementById('probe-mister-btn');
@@ -670,7 +673,7 @@
           toIdle();
           result.className = 'action-result shown ok';
           result.textContent = '▸ Defaults restored · restart the bridge to apply';
-          notePendingRestart('All settings (reset to defaults)');
+          noteReset();
           return;
         }
       } catch (_) {
@@ -690,128 +693,6 @@
 
     idleBtn.addEventListener('click', toArmed);
   })();
-
-  // Adapter save handlers — mirror the 4A bridge handlers but POST to
-  // /ui/settings/adapter/{adapter} with the adapter name pulled
-  // from the data-adapter attribute. [data-field] and [data-adapter]
-  // never coexist on one element, so bridge + adapter paths never both fire.
-
-  document.addEventListener('click', (ev) => {
-    const sw = ev.target.closest('button.switch[data-adapter]');
-    if (!sw) return;
-    ev.preventDefault();
-    toggleAdapterSwitch(sw);
-  });
-
-  document.addEventListener('blur', (ev) => {
-    const inp = ev.target.closest && ev.target.closest('input.field-input[data-adapter]');
-    if (!inp) return;
-    saveAdapterField(inp);
-  }, true);
-
-  async function toggleAdapterSwitch(btn) {
-    const adapter = btn.getAttribute('data-adapter');
-    const key = btn.getAttribute('name');
-    const wasOn = btn.classList.contains('on');
-    btn.classList.toggle('on');
-    btn.setAttribute('aria-pressed', wasOn ? 'false' : 'true');
-    const body = new URLSearchParams();
-    body.set(key, wasOn ? 'false' : 'true');
-    try {
-      const res = await fetch(`/ui/settings/adapter/${encodeURIComponent(adapter)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString(),
-      });
-      const payload = await res.json();
-      if (!payload.ok) {
-        btn.classList.toggle('on', wasOn); // revert optimistic toggle to pre-click state
-        btn.setAttribute('aria-pressed', wasOn ? 'true' : 'false');
-      }
-      syncSourceStatus(btn);
-      handleAdapterSaveResponse(btn, payload);
-    } catch (e) {
-      btn.classList.toggle('on', wasOn);
-      btn.setAttribute('aria-pressed', wasOn ? 'true' : 'false');
-      syncSourceStatus(btn);
-      showNotice('NETWORK ERROR', 'err');
-    }
-  }
-
-  // A Sources card header shows the server-rendered status (e.g.
-  // "CAST · LISTENING") beside its enable switch; keep the two in step
-  // after a toggle instead of leaving the header stale until reload.
-  function syncSourceStatus(btn) {
-    const head = btn.closest('.source-head');
-    const status = head && head.querySelector('[data-source-status]');
-    if (!status) return;
-    const on = btn.classList.contains('on');
-    status.textContent = status.textContent.replace(/LISTENING|DISABLED/, on ? 'LISTENING' : 'DISABLED');
-  }
-
-  async function saveAdapterField(inp) {
-    const adapter = inp.getAttribute('data-adapter');
-    const key = inp.getAttribute('name');
-    if (inp.dataset.lastSaved === inp.value) return;
-    // Byte ceilings edit in GB/MB; the wire value stays raw bytes (same
-    // data-bytes-scale contract as the bridge fields above).
-    let wireValue = inp.value;
-    const bytesScale = inp.dataset.bytesScale;
-    if (bytesScale && inp.value.trim() !== '') {
-      const human = parseFloat(inp.value);
-      if (Number.isFinite(human)) wireValue = String(Math.round(human * Number(bytesScale)));
-    }
-    const body = new URLSearchParams();
-    body.set(key, wireValue);
-    try {
-      const res = await fetch(`/ui/settings/adapter/${encodeURIComponent(adapter)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString(),
-      });
-      const payload = await res.json();
-      handleAdapterSaveResponse(inp, payload);
-      if (payload.ok) inp.dataset.lastSaved = inp.value;
-    } catch (e) {
-      showNotice('NETWORK ERROR', 'err');
-    }
-  }
-
-  function handleAdapterSaveResponse(target, payload) {
-    const key = target.getAttribute('name');
-    // Adapter keys repeat across adapters (enabled, device_name), so errors
-    // paint on the control that saved, not the first [name] in the drawer.
-    if (payload.ok) {
-      notifySettingsSaved();
-      flashSaved(target);
-      if (payload.scope === 'reboot') notePendingRestart(labelFor(target));
-      clearFieldErrorOn(target);
-      return;
-    }
-    if (payload.errors) {
-      const msg = payload.errors[key];
-      if (msg) {
-        paintFieldErrorOn(target, msg);
-        return;
-      }
-      // Rejected over a different field than the one saved (e.g. enabling
-      // Jellyfin before its Server URL is set). Paint each message on its own
-      // field when it is in this adapter's pane, and say why in the notice so
-      // a toggle never snaps back unexplained.
-      const adapter = target.getAttribute('data-adapter');
-      const lines = [];
-      for (const [k, m] of Object.entries(payload.errors)) {
-        const el = drawer.querySelector(`[data-adapter="${CSS.escape(adapter)}"][name="${CSS.escape(k)}"]`);
-        if (el) paintFieldErrorOn(el, m);
-        lines.push(`${el ? labelFor(el) : k}: ${m}`);
-      }
-      if (lines.length) showNotice(lines.join(' · '), 'err');
-      return;
-    }
-    if (payload.chip) {
-      showNotice(payload.chip, 'err');
-    }
-  }
 
   // Streams-refresh action handler: single-flight, renders result into
   // #streams-refresh-result. Toasts chip errors into the drawer notice slot.
@@ -1091,13 +972,9 @@
   }
 
   // Expose internals for Tasks 25-27 and tests.
-  window.Chassis.settings.saveField = saveField;
-  window.Chassis.settings.paintFieldError = paintFieldError;
-  window.Chassis.settings.clearFieldError = clearFieldError;
-  window.Chassis.settings.markHasValue = markHasValue;
+  window.Chassis.settings.markSaved = (el) => { if (el && saved.has(el)) markSaved(el, read(el)); };
   window.Chassis.settings.showNotice = showNotice;
   window.Chassis.settings.flashSaved = flashSaved;
-  window.Chassis.settings.notePendingRestart = notePendingRestart;
   window.Chassis.settings.labelFor = labelFor;
   window.Chassis.settings.clearNotice = clearNotice;
   window.Chassis.settings.renderLinkView = renderLinkView;

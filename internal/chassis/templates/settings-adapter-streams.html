@@ -5,7 +5,7 @@
        switches, and per-provider cadence fold into one disclosure. */}}
   {{ range .Fields }}
     {{ if or (eq .Key "enabled") (eq .Key "manifest_url") (eq .Key "youtube_format") }}
-    {{ template "adapter-field-row" (dict "Adapter" "streams" "Field" . "Values" $.Values) }}
+    {{ template "adapter-field-row" (dict "Adapter" "streams" "Field" . "Values" $.Values "Running" $.Running) }}
     {{ end }}
   {{ end }}
 
@@ -20,9 +20,9 @@
     {{ range .Fields }}
       {{ if not (or (isProviderOverrideField .Key) (eq .Key "enabled") (eq .Key "manifest_url") (eq .Key "youtube_format")) }}
       {{ if isStreamsBytesField .Key }}
-        {{ template "adapter-field-row-bytes" (dict "Adapter" "streams" "Field" . "Values" $.Values) }}
+        {{ template "adapter-field-row-bytes" (dict "Adapter" "streams" "Field" . "Values" $.Values "Running" $.Running) }}
       {{ else }}
-        {{ template "adapter-field-row" (dict "Adapter" "streams" "Field" . "Values" $.Values) }}
+        {{ template "adapter-field-row" (dict "Adapter" "streams" "Field" . "Values" $.Values "Running" $.Running) }}
       {{ end }}
       {{ end }}
     {{ end }}

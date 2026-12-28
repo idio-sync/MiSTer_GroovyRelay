@@ -18,7 +18,8 @@
   <div class="settings-legend">
     <span class="legend-label">When changes apply</span>
     <span class="legend-item"><span class="legend-untagged">No tag</span> live now</span>
-    <span class="legend-item"><span class="scope recast">RECAST</span> next cast</span>
+    <span class="legend-item"><span class="scope next">NEXT</span> next cast</span>
+    <span class="legend-item"><span class="scope recast">RECAST</span> stops playback, asks first</span>
     <span class="legend-item"><span class="scope reboot">REBOOT</span> restart bridge</span>
   </div>
 
@@ -30,7 +31,6 @@
       <div class="settings-restart" id="settings-restart" hidden>
         <span class="restart-lamp" aria-hidden="true"></span>
         <p class="restart-text"><strong>Restart the bridge to apply:</strong> <span id="settings-restart-list"></span><span class="restart-how">Changes are saved to config.toml; restart the container or service to load them.</span></p>
-        <button type="button" class="action-btn ghost restart-dismiss" id="settings-restart-dismiss">Dismiss</button>
       </div>
       <div class="settings-notice" id="settings-notice" role="status" aria-live="polite" hidden></div>
     </div>
