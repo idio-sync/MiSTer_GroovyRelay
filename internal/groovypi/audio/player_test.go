@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"sync"
 	"testing"
@@ -180,43 +181,50 @@ func TestReadyFollowsHighWaterMark(t *testing.T) {
 
 func TestDriftIsAbsorbedByIsolatedCorrections(t *testing.T) {
 	for _, ppm := range []float64{0, 100, -100, 1000, -1000} {
-		s := newSim(t, 0, ppm)
-		s.run(time.Minute, true)
-		s.resetRange()
-		settled := len(s.got)
-		s.run(4*time.Minute, true)
-		if s.underruns != 0 || s.p.sess.q.stats.resyncs != 0 {
-			t.Fatalf("%v ppm: %d underruns, %d resyncs", ppm, s.underruns, s.p.sess.q.stats.resyncs)
+		t.Run(fmt.Sprintf("%v ppm", ppm), func(t *testing.T) {
+			t.Parallel()
+			testDrift(t, ppm)
+		})
+	}
+}
+
+func testDrift(t *testing.T, ppm float64) {
+	s := newSim(t, 0, ppm)
+	s.run(time.Minute, true)
+	s.resetRange()
+	settled := len(s.got)
+	s.run(4*time.Minute, true)
+	if s.underruns != 0 || s.p.sess.q.stats.resyncs != 0 {
+		t.Fatalf("%v ppm: %d underruns, %d resyncs", ppm, s.underruns, s.p.sess.q.stats.resyncs)
+	}
+	// The level peaks as each field arrives. That peak is held at 40 ms,
+	// give or take the offset that sustains the correction rate.
+	if peak, want := ms(s.maxT), 40-ppm/100; math.Abs(peak-want) > 6 {
+		t.Errorf("%v ppm: peak level %.1f ms", ppm, peak)
+	}
+	if ms(s.minT) < 10 {
+		t.Errorf("%v ppm: level fell to %.1f ms", ppm, ms(s.minT))
+	}
+	dropped, repeated, last := 0, 0, 0
+	for i := settled; i < len(s.got); i++ {
+		switch step := s.got[i] - s.got[i-1]; step {
+		case 1:
+			continue
+		case 0:
+			repeated++
+		case 2:
+			dropped++
+		default:
+			t.Fatalf("%v ppm: jump of %d frames at %d", ppm, step, i)
 		}
-		// The level peaks as each field arrives. That peak is held at 40 ms,
-		// give or take the offset that sustains the correction rate.
-		if peak, want := ms(s.maxT), 40-ppm/100; math.Abs(peak-want) > 6 {
-			t.Errorf("%v ppm: peak level %.1f ms", ppm, peak)
+		if last != 0 && i-last < 480 {
+			t.Fatalf("%v ppm: corrections %d frames apart", ppm, i-last)
 		}
-		if ms(s.minT) < 10 {
-			t.Errorf("%v ppm: level fell to %.1f ms", ppm, ms(s.minT))
-		}
-		dropped, repeated, last := 0, 0, 0
-		for i := settled; i < len(s.got); i++ {
-			switch step := s.got[i] - s.got[i-1]; step {
-			case 1:
-				continue
-			case 0:
-				repeated++
-			case 2:
-				dropped++
-			default:
-				t.Fatalf("%v ppm: jump of %d frames at %d", ppm, step, i)
-			}
-			if last != 0 && i-last < 480 {
-				t.Fatalf("%v ppm: corrections %d frames apart", ppm, i-last)
-			}
-			last = i
-		}
-		got := float64(repeated-dropped) / float64(len(s.got)-settled) * 1e6
-		if math.Abs(got-ppm) > 20 {
-			t.Errorf("%v ppm: corrected %.0f ppm (%d repeated, %d dropped)", ppm, got, repeated, dropped)
-		}
+		last = i
+	}
+	got := float64(repeated-dropped) / float64(len(s.got)-settled) * 1e6
+	if math.Abs(got-ppm) > 20 {
+		t.Errorf("%v ppm: corrected %.0f ppm (%d repeated, %d dropped)", ppm, got, repeated, dropped)
 	}
 }
 

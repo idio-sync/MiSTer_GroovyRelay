@@ -79,21 +79,43 @@ func bounds(d []byte, w, h int) image.Rectangle {
 	return r
 }
 
+// litOnlyIn reports whether something is lit, and nothing outside area. It
+// compares whole stretches, as bounds is slow for thousands of pictures.
+func litOnlyIn(d []byte, w, h int, area image.Rectangle) bool {
+	black := make([]byte, w*3)
+	dark := func(b []byte) bool { return bytes.Equal(b, black[:len(b)]) }
+	lit := false
+	for y := range h {
+		row := d[y*w*3 : (y+1)*w*3]
+		if dark(row) {
+			continue
+		}
+		lit = true
+		if y < area.Min.Y || y >= area.Max.Y || !dark(row[:area.Min.X*3]) || !dark(row[area.Max.X*3:]) {
+			return false
+		}
+	}
+	return lit
+}
+
 func TestEverythingStaysInsideSafeMargin(t *testing.T) {
 	for _, s := range sizes {
 		safe := image.Rect(s.w/20, s.h/20, s.w-s.w/20, s.h-s.h/20)
 		for name, draw := range drawers(s.w, s.h, s.interlaced) {
-			d := make([]byte, s.w*s.h*3)
-			step := uint64(1)
-			if name != "logo" {
-				step = 37
-			}
-			for r := uint64(0); r < 1300; r += step {
-				draw(d, r)
-				if b := bounds(d, s.w, s.h); b.Empty() || !b.In(safe) {
-					t.Fatalf("%s %s refresh %d: lit area %v outside %v", name, s.name, r, b, safe)
+			t.Run(s.name+" "+name, func(t *testing.T) {
+				t.Parallel()
+				d := make([]byte, s.w*s.h*3)
+				step := uint64(1)
+				if name != "logo" {
+					step = 37
 				}
-			}
+				for r := uint64(0); r < 1300; r += step {
+					draw(d, r)
+					if !litOnlyIn(d, s.w, s.h, safe) {
+						t.Fatalf("refresh %d: lit area %v outside %v", r, bounds(d, s.w, s.h), safe)
+					}
+				}
+			})
 		}
 	}
 }

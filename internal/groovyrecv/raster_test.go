@@ -213,6 +213,7 @@ func TestCast_FollowsDisplay(t *testing.T) {
 			for _, phase := range []float64{0, 0.08, 0.3, 0.58, 0.97} {
 				for _, jitter := range []time.Duration{0, 30 * time.Microsecond, 500 * time.Microsecond} {
 					t.Run(fmt.Sprintf("%s/%+.3f%%/phase %.2f/jitter %v", name, faster*100, phase, jitter), func(t *testing.T) {
+						t.Parallel()
 						s := newCastSim(t, ml, faster, phase)
 						s.jitter = jitter
 						for i := 0; i < 60; i++ {

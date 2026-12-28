@@ -908,8 +908,9 @@ func TestRun_StatsLines(t *testing.T) {
 			}
 		}
 	}
-	cast := func(n int, frames func()) (ended map[string]string) {
+	cast := func(n int, frames func()) (casting, ended map[string]string) {
 		t.Helper()
+		before := len(logs.with("casting"))
 		ask(t, conn, groovy.BuildInit(groovy.LZ4ModeDefault, 0, 0, groovy.RGBMode888))
 		if _, err := conn.Write(groovy.BuildSwitchres(groovy.NTSC480i60)); err != nil {
 			t.Fatal(err)
@@ -919,19 +920,26 @@ func TestRun_StatsLines(t *testing.T) {
 			return sc != nil
 		})
 		frames()
-		seen := len(logs.with("casting"))
-		eventually(t, "two more lines", func() bool { return len(logs.with("casting")) >= seen+2 })
+		// Both casts show four fields, the last of them at the end.
+		eventually(t, "a line with all fields", func() bool {
+			lines := logs.with("casting")[before:]
+			if len(lines) == 0 {
+				return false
+			}
+			casting = lines[len(lines)-1]
+			return casting["fields_shown"] == "4"
+		})
 		if _, err := conn.Write(groovy.BuildClose()); err != nil {
 			t.Fatal(err)
 		}
 		eventually(t, "the last line", func() bool { return len(logs.with("cast ended")) == n })
-		return logs.with("cast ended")[n-1]
+		return casting, logs.with("cast ended")[n-1]
 	}
 
 	want := map[string]string{"fields_shown": "4", "fields_damaged": "1", "acks_withheld": "1",
 		"frame_numbers_skipped": "0", "fields_repeated": "0", "audio": "off",
 		"sender": conn.LocalAddr().String()}
-	ended := cast(1, func() {
+	casting, ended := cast(1, func() {
 		for f := uint32(1); f <= 5; f++ {
 			var drop func(int) bool
 			if f == 3 {
@@ -941,10 +949,9 @@ func TestRun_StatsLines(t *testing.T) {
 		}
 	})
 	expect(ended, want)
-	casting := logs.with("casting")
-	expect(casting[len(casting)-1], want)
+	expect(casting, want)
 
-	ended = cast(2, func() { // a source that stalls for ten fields
+	_, ended = cast(2, func() { // a source that stalls for ten fields
 		for _, f := range []uint32{1, 2, 13, 14} {
 			sendField(t, conn, f, nil)
 		}

@@ -245,6 +245,7 @@ func TestLoss_Random(t *testing.T) {
 	for _, compressed := range []byte{0, 1} {
 		for _, rate := range []float64{0.002, 0.03, 0.2} {
 			t.Run(fmt.Sprintf("lz4=%d rate=%v", compressed, rate), func(t *testing.T) {
+				t.Parallel()
 				rng := rand.New(rand.NewSource(int64(rate*1000) + int64(compressed)))
 				r := newRig(t)
 				r.open(compressed, testMode480i)

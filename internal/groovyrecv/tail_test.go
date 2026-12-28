@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math/rand"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,20 +172,40 @@ func TestTail_OtherPayloadsEndingInCommands(t *testing.T) {
 // A dark, slightly noisy picture is what makes this likely: its deltas are full
 // of the values commands are made of.
 func TestTail_LongDarkCast(t *testing.T) {
+	const casts, n = 8, 5000
+	dark := make([]byte, 1<<20)
+	rng := rand.New(rand.NewSource(1))
+	for i := range dark {
+		dark[i] = byte(rng.Intn(3))
+	}
+	var fives atomic.Int32
+	t.Run("casts", func(t *testing.T) {
+		for seed := range casts {
+			t.Run(fmt.Sprint(seed), func(t *testing.T) {
+				t.Parallel()
+				fives.Add(int32(darkCast(t, int64(seed), n, dark)))
+			})
+		}
+	})
+	t.Logf("%d fields ended in 5 bytes", fives.Load())
+	if got := fives.Load(); got < 10 {
+		t.Errorf("only %d fields ended in 5 bytes; the test proves little", got)
+	}
+}
+
+// darkCast sends n fields whose deltas are pieces of dark, and returns how many
+// of them ended in 5 bytes.
+func darkCast(t *testing.T, seed int64, n uint32, dark []byte) (fives int) {
 	r := newRig(t)
 	r.open(1, testMode480i)
-	rng := rand.New(rand.NewSource(1))
-	const n = 40000
+	rng := rand.New(rand.NewSource(seed))
 	var pic [2][]byte
 	pic[0], pic[1] = make([]byte, testFieldBytes), make([]byte, testFieldBytes)
 	delta := make([]byte, testFieldBytes)
-	fives := 0
 	for f := uint32(1); f <= n; f++ {
 		field := uint8(f+1) & 1
 		clear(delta)
-		for i := rng.Intn(testFieldBytes); i < testFieldBytes; i++ {
-			delta[i] = byte(rng.Intn(3))
-		}
+		copy(delta[rng.Intn(testFieldBytes):], dark[rng.Intn(len(dark)-testFieldBytes):])
 		block := lz4Block(delta)
 		if len(block)%groovy.MaxDatagram == 5 {
 			fives++
@@ -202,9 +223,7 @@ func TestTail_LongDarkCast(t *testing.T) {
 		}
 	}
 	r.undisturbed(t)
-	if fives < 10 {
-		t.Errorf("only %d fields ended in 5 bytes; the test proves little", fives)
-	}
+	return fives
 }
 
 // If the last 5 bytes of a field are lost and an INIT follows, the INIT may be

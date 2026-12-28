@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"net/netip"
+	"sync"
 	"testing"
 	"time"
 
@@ -124,11 +125,14 @@ func rawField(frame uint32, field uint8, bgr []byte) [][]byte {
 	return append([][]byte{groovy.BuildBlitHeader(groovy.BlitOpts{Frame: frame, Field: field})}, chunks(bgr)...)
 }
 
-var testCompressor lz4.Compressor // 136 KB, so shared
+// 136 KB each, so reused.
+var testCompressors = sync.Pool{New: func() any { return new(lz4.Compressor) }}
 
 func lz4Block(bgr []byte) []byte {
+	c := testCompressors.Get().(*lz4.Compressor)
+	defer testCompressors.Put(c)
 	dst := make([]byte, lz4.CompressBlockBound(len(bgr)))
-	return dst[:groovy.LZ4CompressBlockInto(&testCompressor, dst, bgr)]
+	return dst[:groovy.LZ4CompressBlockInto(c, dst, bgr)]
 }
 
 func lz4Field(frame uint32, field uint8, bgr []byte) [][]byte {
