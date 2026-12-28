@@ -1,4 +1,4 @@
-package fakemister
+package groovyrecv
 
 // Reassembler accumulates a fixed-size payload from a stream of UDP datagram
 // chunks. Groovy BLIT and AUDIO payloads have no per-chunk header and no
@@ -32,3 +32,16 @@ func (r *Reassembler) Write(chunk []byte) bool {
 // Bytes returns the accumulated payload. Safe to call before the Reassembler
 // reports done; in that case the slice is short.
 func (r *Reassembler) Bytes() []byte { return r.buf }
+
+// Reset starts a new payload of expectedSize bytes, reusing the backing
+// buffer. Slices returned by Bytes before the call are overwritten.
+func (r *Reassembler) Reset(expectedSize uint32) {
+	r.expected, r.got = expectedSize, 0
+	if uint32(cap(r.buf)) < expectedSize {
+		r.buf = make([]byte, 0, expectedSize)
+	}
+	r.buf = r.buf[:0]
+}
+
+// Remaining is how many bytes are still missing.
+func (r *Reassembler) Remaining() int { return int(r.expected - r.got) }

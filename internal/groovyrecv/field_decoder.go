@@ -1,10 +1,12 @@
-package fakemister
+package groovyrecv
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovy"
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovy/nlc"
+	"github.com/pierrec/lz4/v4"
 )
 
 // codecRaw, codecLZ4 and codecNLC are INIT byte[1] bits[1:0], the codec
@@ -14,6 +16,15 @@ const (
 	codecLZ4 byte = 1
 	codecNLC byte = 2
 )
+
+// FieldEvent is one BLIT_FIELD_VSYNC header together with its payload, after
+// the payload datagrams have been reassembled into a contiguous byte buffer.
+// Payload is compressed iff Header.Compressed — callers must decompress before
+// pixel interpretation (see FieldDecoder).
+type FieldEvent struct {
+	Header  BlitHeader
+	Payload []byte
+}
 
 // FieldDecoder reconstructs the raw BGR bytes of a BLIT field, applying
 // LZ4 or NLC decompression and the optional delta-against-previous-same-
@@ -41,6 +52,9 @@ type FieldDecoder struct {
 	// width and fieldHeight, from SetDims, are the one-field dimensions
 	// NLC decoding needs; NLC params aren't on the wire (design §1.4).
 	width, fieldHeight int
+
+	// scratch holds a decompressed delta inside DecodeLZ4.
+	scratch []byte
 }
 
 // NewFieldDecoder returns a fresh decoder with no previous-field history.
@@ -128,4 +142,74 @@ func (d *FieldDecoder) Decode(fe FieldEvent, fieldBytes int) ([]byte, error) {
 	copy(d.prev[idx], raw)
 	d.prevValid[idx] = true
 	return raw, nil
+}
+
+// HasHistory reports whether a delta field of this polarity can be decoded.
+func (d *FieldDecoder) HasHistory(field uint8) bool { return d.prevValid[field&1] }
+
+// Invalidate forgets the previous field of one polarity, so that deltas for it
+// are refused until a full field arrives. Call it when a field was lost: the
+// sender's history has moved on and the next delta would not apply to ours.
+func (d *FieldDecoder) Invalidate(field uint8) { d.prevValid[field&1] = false }
+
+// Reset forgets both polarities.
+func (d *FieldDecoder) Reset() { d.prevValid = [2]bool{} }
+
+// DecodeLZ4 is Decode for the receiver's hot path: LZ4 only, and it writes the
+// field straight into the polarity's history buffer instead of allocating and
+// copying 518 KB, 60 times a second. The returned slice is that buffer, valid
+// until the next field of the same polarity; callers must not modify it.
+//
+// Unlike Decode, a failure invalidates the polarity: the sender considers the
+// field delivered, so later deltas build on pixels we do not have.
+func (d *FieldDecoder) DecodeLZ4(hdr BlitHeader, payload []byte, fieldBytes int) ([]byte, error) {
+	if fieldBytes <= 0 {
+		return nil, fmt.Errorf("invalid fieldBytes: %d", fieldBytes)
+	}
+	idx := hdr.Field & 1
+	valid := d.prevValid[idx] && len(d.prev[idx]) == fieldBytes
+	d.prevValid[idx] = false
+	if hdr.Delta && !valid {
+		return nil, fmt.Errorf("delta payload but no previous field for polarity %d", idx)
+	}
+	if len(d.prev[idx]) != fieldBytes {
+		d.prev[idx] = make([]byte, fieldBytes)
+	}
+	dst := d.prev[idx]
+	if hdr.Delta {
+		if len(d.scratch) != fieldBytes {
+			d.scratch = make([]byte, fieldBytes)
+		}
+		dst = d.scratch
+	}
+	n, err := lz4.UncompressBlock(payload, dst)
+	if err != nil {
+		return nil, fmt.Errorf("lz4 decompress: %w", err)
+	}
+	if n != fieldBytes {
+		return nil, fmt.Errorf("lz4 decompress: got %d bytes, want %d", n, fieldBytes)
+	}
+	if hdr.Delta {
+		addBytes(d.prev[idx], d.scratch)
+	}
+	d.prevValid[idx] = true
+	return d.prev[idx], nil
+}
+
+// addBytes adds src to dst byte by byte modulo 256, eight bytes per step: with
+// every high bit cleared a byte cannot carry into its neighbour, and the XOR
+// term puts the true high bits back. Inverse of dataplane's
+// writeFieldSubDeltaInto.
+func addBytes(dst, src []byte) {
+	const hi = 0x8080808080808080
+	src = src[:len(dst)]
+	i := 0
+	for ; i+8 <= len(dst); i += 8 {
+		a := binary.LittleEndian.Uint64(dst[i:])
+		b := binary.LittleEndian.Uint64(src[i:])
+		binary.LittleEndian.PutUint64(dst[i:], ((a&^hi)+(b&^hi))^((a^b)&hi))
+	}
+	for ; i < len(dst); i++ {
+		dst[i] += src[i]
+	}
 }
