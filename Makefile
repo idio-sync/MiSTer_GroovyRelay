@@ -1,4 +1,4 @@
-.PHONY: build build-bridge build-fake test test-integration lint clean nlc-vectors
+.PHONY: build build-bridge build-fake build-groovypi test test-integration lint clean nlc-vectors
 
 build: build-bridge build-fake
 
@@ -7,6 +7,10 @@ build-bridge:
 
 build-fake:
 	go build -o fake-mister ./cmd/fake-mister
+
+# The receiver for a Raspberry Pi 4. See appliance/groovypi/README.md.
+build-groovypi:
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o groovypi-receiver ./cmd/groovypi-receiver
 
 test:
 	go test ./...
@@ -18,7 +22,7 @@ lint:
 	go vet ./...
 
 clean:
-	rm -f mister-groovy-relay fake-mister
+	rm -f mister-groovy-relay fake-mister groovypi-receiver
 
 nlc-vectors:
 	bash tools/nlcvectors/gen.sh

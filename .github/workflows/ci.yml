@@ -10,6 +10,8 @@
 #     CGO plus a C compiler, which the stock runner/dev setup does not have.
 #     Integration tests currently live under tests/integration; running that
 #     package directly lets Go stream -v output instead of buffering behind ./...
+#   - Vets and builds the GroovyPi receiver for linux/arm64, the only target
+#     its display and sound code is for.
 #   - Runs the sidecar fetch script guard test on Linux. That check asserts
 #     macOS FFmpeg/FFprobe source-build requests fail before downloads when
 #     invoked outside a macOS release runner.
@@ -80,6 +82,15 @@ jobs:
           ffmpeg -version
           ffprobe -version
       - run: go vet ./...
+      - name: Vet and build the GroovyPi receiver for the Pi
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: arm64
+        run: |
+          go vet ./internal/groovyrecv ./internal/groovypi/... ./cmd/groovypi-receiver
+          go build -o /dev/null ./cmd/groovypi-receiver
       - run: go test ./...
       - name: Sidecar script tests
         if: runner.os == 'Linux'
