@@ -2,6 +2,7 @@ package groovyrecv
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -11,22 +12,42 @@ import (
 
 func (r *rig) stats() Stats { return r.e.st.snapshot() }
 
-// What a loss does to the figures, for both codecs.
+// statsModes are the two kinds of mode: fields that alternate, and one kind only.
+var statsModes = map[string]groovy.Modeline{"480i": testMode480i, "240p": testMode240p}
+
+func fieldOf(ml groovy.Modeline, frame uint32) uint8 {
+	if !ml.Interlaced() {
+		return 0
+	}
+	return uint8(frame+1) & 1
+}
+
+// What a loss does to the figures, for both codecs. A field that is lost whole
+// is no more than a gap: the gap in the echoes already asks for full fields.
 func TestStats_Loss(t *testing.T) {
 	pic := noise(1, testFieldBytes)
-	for _, compressed := range []byte{0, 1} {
-		r := newRig(t)
-		r.open(compressed, testMode480i)
-		for f := uint32(1); f <= 40; f++ {
-			pkts := rawOrLZ4(compressed, f, uint8(f+1)&1, pic)
-			if f == 20 {
-				pkts = drop(pkts, 2)
+	for mode, ml := range statsModes {
+		for _, compressed := range []byte{0, 1} {
+			for what, want := range map[string]Stats{
+				"part":  {Fields: 99, DamagedFields: 1, ACKsWithheld: 1},
+				"whole": {Fields: 99, FrameGaps: 1, SkippedFrames: 1},
+			} {
+				r := newRig(t)
+				r.open(compressed, ml)
+				for f := uint32(1); f <= 100; f++ {
+					pkts := rawOrLZ4(compressed, f, fieldOf(ml, f), pic)
+					if f == 20 {
+						if pkts = drop(pkts, 2); what == "whole" {
+							pkts = nil
+						}
+					}
+					r.send(pkts...)
+					r.step()
+				}
+				if got := r.stats(); got != want {
+					t.Errorf("%s, lz4 %d, %s field lost: %+v, want %+v", mode, compressed, what, got, want)
+				}
 			}
-			r.send(pkts...)
-			r.step()
-		}
-		if got, want := r.stats(), (Stats{Fields: 39, DamagedFields: 1, ACKsWithheld: 1}); got != want {
-			t.Errorf("lz4 %d: %+v, want %+v", compressed, got, want)
 		}
 	}
 }
@@ -36,37 +57,63 @@ func TestStats_Loss(t *testing.T) {
 func TestStats_SourceStall(t *testing.T) {
 	pic := noise(1, testFieldBytes)
 	for name, sent := range map[string]func(uint32) bool{
-		"stall": func(f uint32) bool { return f < 30 || f >= 70 },
-		"slow":  func(f uint32) bool { return f%2 == 0 || f >= 170 }, // one polarity only
+		"stall":  func(f uint32) bool { return f < 30 || f >= 70 },
+		"stalls": func(f uint32) bool { return f%50 >= 10 },
+		"slow":   func(f uint32) bool { return f%2 == 0 || f >= 170 }, // one polarity only
 	} {
-		for _, compressed := range []byte{0, 1} {
-			t.Run(name, func(t *testing.T) {
-				r := newRig(t)
-				r.open(compressed, testMode480i)
-				var want Stats
-				held := false
-				for f := uint32(2); f <= 200; f++ {
-					switch p := uint8(f+1) & 1; {
-					case sent(f):
-						want.Fields++
-						if held && compressed == 1 {
-							want.FrameGaps++
+		for mode, ml := range statsModes {
+			for _, compressed := range []byte{0, 1} {
+				t.Run(fmt.Sprintf("%s %s lz4 %d", name, mode, compressed), func(t *testing.T) {
+					r := newRig(t)
+					r.open(compressed, ml)
+					var want Stats
+					started, held := false, false
+					for f := uint32(2); f <= 240; f++ {
+						switch p := fieldOf(ml, f); {
+						case sent(f):
+							want.Fields++
+							if held && compressed == 1 {
+								want.FrameGaps++
+							}
+							started, held = true, false
+							r.send(rawOrLZ4(compressed, f, p, pic)...)
+						case !started:
+						case compressed == 1:
+							want.SkippedFrames++
+							held = true
+						default:
+							want.Duplicates++
+							r.send(groovy.BuildBlitHeader(groovy.BlitOpts{Frame: f, Field: p, Duplicate: true}))
 						}
-						held = false
-						r.send(rawOrLZ4(compressed, f, p, pic)...)
-					case compressed == 1:
-						want.SkippedFrames++
-						held = true
-					default:
-						want.Duplicates++
-						r.send(groovy.BuildBlitHeader(groovy.BlitOpts{Frame: f, Field: p, Duplicate: true}))
+						r.step()
 					}
-					r.step()
-				}
-				if got := r.stats(); got != want {
-					t.Errorf("lz4 %d: %+v, want %+v", compressed, got, want)
-				}
-			})
+					if got := r.stats(); got != want {
+						t.Errorf("%+v, want %+v", got, want)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Fields that are not decoded, because of their pixel format or for want of a
+// mode, need no full fields either.
+func TestStats_SourceStallOfUnusableFields(t *testing.T) {
+	pic := noise(1, 64*32*2)
+	for name, pkts := range map[string][][]byte{
+		"RGB565":  {groovy.BuildInit(1, 0, 0, groovy.RGBMode565), groovy.BuildSwitchres(testMode480i)},
+		"no mode": {initPkt(1)},
+	} {
+		r := newRig(t)
+		r.send(pkts...)
+		for f := uint32(1); f <= 200; f++ {
+			if f < 30 || f >= 70 {
+				r.send(lz4Field(f, uint8(f+1)&1, pic)...)
+			}
+			r.step()
+		}
+		if got := r.stats(); got.FrameGaps != 1 || got.ACKsWithheld != 0 {
+			t.Errorf("%s: %+v", name, got)
 		}
 	}
 }

@@ -12,14 +12,15 @@ import (
 // unexported: a delta when it can, a full field after an echo gap, at most one
 // such resync per 30 fields, and a full field per polarity every 30 anyway.
 type relayDelta struct {
-	prev       [2][]byte
-	valid      [2]bool
-	sinceFull  [2]int
-	frame      uint32
-	lastEcho   uint32
-	armed      bool
-	lastResync uint32
-	resyncs    int
+	progressive bool // one polarity
+	prev        [2][]byte
+	valid       [2]bool
+	sinceFull   [2]int
+	frame       uint32
+	lastEcho    uint32
+	armed       bool
+	lastResync  uint32
+	resyncs     int
 }
 
 const (
@@ -30,6 +31,9 @@ const (
 func (d *relayDelta) next(bgr []byte) [][]byte {
 	d.frame++
 	p := uint8(d.frame+1) & 1
+	if d.progressive {
+		p = 0
+	}
 	var pkts [][]byte
 	if d.valid[p] && d.sinceFull[p] < deltaLZ4ForcedFullInterval-1 {
 		d.sinceFull[p]++
@@ -70,29 +74,41 @@ func TestResync_WithRelayPolicy(t *testing.T) {
 	type loss map[uint32]int // frame -> datagram; 0 is the header, -1 the last
 	for _, tc := range []struct {
 		name    string
+		ml      groovy.Modeline
 		lost    loss
 		frozen  int // most fields from a lost one until its polarity moves again
 		resyncs int
 	}{
 		// Lost N, its ACK already out; N+1 withheld; N+2 shows the gap; N+4 is
 		// the first full field of the lost polarity. 67 ms.
-		{"first chunk", loss{100: 1}, 4, 1},
-		{"middle chunk", loss{100: 3}, 4, 1},
-		{"last chunk", loss{100: -1}, 4, 1},
+		{"first chunk", testMode480i, loss{100: 1}, 4, 1},
+		{"middle chunk", testMode480i, loss{100: 3}, 4, 1},
+		{"last chunk", testMode480i, loss{100: -1}, 4, 1},
 		// The missing echo is itself the gap, so 101 already shows it.
-		{"header", loss{100: 0}, 2, 1},
+		{"header", testMode480i, loss{100: 0}, 2, 1},
 		// N+4, the full field asked for, is lost as well. The relay ignores
 		// another gap for 30 fields, so the second request waits until 134,
 		// 33 fields after the first at 101, and 136 is full.
-		{"full field too", loss{100: 1, 104: 1}, 36, 2},
+		{"full field too", testMode480i, loss{100: 1, 104: 1}, 36, 2},
 		// A second loss soon after a recovery meets the same limit, 110 to 136.
-		{"again after 10 fields", loss{100: 1, 110: 1}, 26, 2},
-		{"again after 40 fields", loss{100: 1, 140: 1}, 4, 2},
+		{"again after 10 fields", testMode480i, loss{100: 1, 110: 1}, 26, 2},
+		{"again after 40 fields", testMode480i, loss{100: 1, 140: 1}, 4, 2},
+		// With one polarity the full field is the next one after the gap shows,
+		// and nothing else is left to ask for.
+		{"240p first chunk", testMode240p, loss{100: 1}, 3, 1},
+		{"240p last chunk", testMode240p, loss{100: -1}, 3, 1},
+		{"240p header", testMode240p, loss{100: 0}, 2, 1},
+		// The relay's periodic full field, after 30, comes before a second request.
+		{"240p full field too", testMode240p, loss{100: 1, 103: 1}, 33, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
-			r.open(1, testMode480i)
-			var d relayDelta
+			r.open(1, tc.ml)
+			d := relayDelta{progressive: !tc.ml.Interlaced()}
+			next := uint32(2) // to the next field of the same polarity
+			if d.progressive {
+				next = 1
+			}
 			shown := map[uint32]bool{}
 			for d.frame < n {
 				pkts := d.next(pics[d.frame+1])
@@ -121,7 +137,7 @@ func TestResync_WithRelayPolicy(t *testing.T) {
 					continue
 				}
 				missing++
-				for to := f + 2; to <= n; to += 2 {
+				for to := f + next; to <= n; to += next {
 					if shown[to] {
 						worst = max(worst, int(to-f))
 						break

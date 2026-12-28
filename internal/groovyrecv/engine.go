@@ -581,6 +581,18 @@ func (e *engine) switchres(data []byte) {
 	e.h.Mode(ml)
 }
 
+// polarities is how many kinds of field take turns: two when interlaced, one
+// otherwise, and none if the session's fields are not decoded at all.
+func (e *engine) polarities() int {
+	switch {
+	case e.mode.fieldBytes == 0 || e.cfg.RGBMode != groovy.RGBMode888:
+		return 0
+	case e.mode.interlaced:
+		return 2
+	}
+	return 1
+}
+
 func (e *engine) blit(now time.Time, data []byte) {
 	cmd, err := ParseCommand(data)
 	if err != nil {
@@ -603,7 +615,7 @@ func (e *engine) blit(now time.Time, data []byte) {
 		}
 		if e.cfg.Compressed {
 			e.dec.Reset()
-			e.resync.gapSeen(now)
+			e.resync.gapSeen(now, e.polarities())
 		}
 	}
 	e.haveFrame, e.lastFrame = true, hdr.Frame

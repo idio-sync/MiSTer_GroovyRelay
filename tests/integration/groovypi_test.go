@@ -55,9 +55,10 @@ func TestGroovyPi(t *testing.T) {
 				})
 			}
 		}
-		t.Run("loss", func(t *testing.T) { t.Parallel(); testLoss(t, pulse, logs) })
-		for name, codec := range map[string]dataplane.Codec{"LZ4": dataplane.CodecLZ4, "raw": dataplane.CodecRaw} {
-			t.Run("stall "+name, func(t *testing.T) { t.Parallel(); testStall(t, pulse, logs, codec) })
+		for name, ml := range map[string]groovy.Modeline{"480i": groovy.NTSC480i60, "240p": groovy.NTSC240p60} {
+			t.Run("loss "+name, func(t *testing.T) { t.Parallel(); testLoss(t, pulse, logs, ml) })
+			t.Run("stall "+name+" LZ4", func(t *testing.T) { t.Parallel(); testStall(t, pulse, logs, ml, dataplane.CodecLZ4) })
+			t.Run("stall "+name+" raw", func(t *testing.T) { t.Parallel(); testStall(t, pulse, logs, ml, dataplane.CodecRaw) })
 		}
 		t.Run("seek and close", func(t *testing.T) { t.Parallel(); testSeekAndClose(t, pulse) })
 		t.Run("silence", func(t *testing.T) { t.Parallel(); testSilence(t, pulse) })
@@ -995,7 +996,7 @@ func median(v []float64) float64 {
 	return v[len(v)/2]
 }
 
-func testLoss(t *testing.T, pulse *pulse, logs *relayLog) {
+func testLoss(t *testing.T, pulse *pulse, logs *relayLog, ml groovy.Modeline) {
 	// 40 fields apart: more than the 30 within which the relay reacts to one
 	// loss only, and less than the 60 after which it sends full fields anyway,
 	// so that those cannot pass for a reaction.
@@ -1020,7 +1021,7 @@ func testLoss(t *testing.T, pulse *pulse, logs *relayLog) {
 		return false
 	}
 	rel := newRelay(t, r.wire, pulse)
-	cfg := piPlane(groovy.NTSC480i60, dataplane.CodecLZ4, src)
+	cfg := piPlane(ml, dataplane.CodecLZ4, src)
 	cfg.DeltaLZ4Enabled = true
 	stop := rel.cast(cfg)
 	piWait(t, "the cast", func() bool {
@@ -1043,8 +1044,12 @@ func testLoss(t *testing.T, pulse *pulse, logs *relayLog) {
 			t.Errorf("field %d was shown although part of it was lost", at)
 		}
 		const soon = 12 // 0.2 s; 4 is what it takes on a PC that keeps up
+		next := 1       // to the next field on the same lines
+		if ml.Interlaced() {
+			next = 2
+		}
 		back, full := 0, 0
-		for n := at + 2; n < at+60; n += 2 {
+		for n := at + next; n < at+60; n += next {
 			if back == 0 && shown[uint32(n)] {
 				back = n - at
 			}
@@ -1058,8 +1063,15 @@ func testLoss(t *testing.T, pulse *pulse, logs *relayLog) {
 		}
 	}
 	// Fields 121, 160 and 201 arrived in part.
-	if got := rel.figures(logs); got["fields_damaged"] < 3 || got["acks_withheld"] < 3 {
+	got := rel.figures(logs)
+	t.Logf("summary: %v", got)
+	if got["fields_damaged"] < 3 || got["acks_withheld"] < 3 {
 		t.Errorf("the receiver's summary does not show the losses: %v", got)
+	}
+	// One request is enough for each, and the other two need none, because a
+	// missing header leaves a gap in the echoes by itself.
+	if got["acks_withheld"] > 3 {
+		timing.errorf("%d ACKs withheld for 3 fields", got["acks_withheld"])
 	}
 	timing.done(t)
 }
@@ -1076,14 +1088,14 @@ func (s stalling) ReadFrame(dst []byte) {
 }
 
 // testStall checks that a source that stalls does not look like a bad network.
-func testStall(t *testing.T, pulse *pulse, logs *relayLog, codec dataplane.Codec) {
+func testStall(t *testing.T, pulse *pulse, logs *relayLog, ml groovy.Modeline, codec dataplane.Codec) {
 	skipSmallBuffers(t, codec)
 	timing := newTiming(pulse)
 	src := &pictures{source: 1}
 	s := newScreen(src)
 	r := startReceiver(t, s, 0)
 	rel := newRelay(t, r.wire, pulse)
-	cfg := piPlane(groovy.NTSC480i60, codec, stalling{src})
+	cfg := piPlane(ml, codec, stalling{src})
 	cfg.DeltaLZ4Enabled = codec == dataplane.CodecLZ4
 	stop := rel.cast(cfg)
 	s.waitFields(t, 200)

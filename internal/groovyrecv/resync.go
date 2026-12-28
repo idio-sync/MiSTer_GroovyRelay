@@ -38,9 +38,11 @@ func (r *resync) lost(field uint8, now time.Time) {
 }
 
 // gapSeen notes that the echo is about to skip by itself, because a whole
-// header went missing or the sender skipped frame numbers.
-func (r *resync) gapSeen(now time.Time) {
-	r.waiting = [2]bool{true, true}
+// header went missing or the sender skipped frame numbers. polarities is how
+// many the sender's fields have: waiting for one that never comes would end in
+// another request, and the relay ignores a request that follows too soon.
+func (r *resync) gapSeen(now time.Time, polarities int) {
+	r.waiting = [2]bool{polarities > 0, polarities > 1}
 	r.gap(now)
 	r.retries = 1
 }
