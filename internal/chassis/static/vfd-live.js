@@ -247,6 +247,7 @@
   // themselves are not live regions (uptime ticks would chatter); this
   // one visually hidden region speaks only when the title text changes.
   let lastAnnounced = null;
+  const CAST_FAILED = 'CAST FAILED';
 
   function announce(text) {
     const el = document.querySelector('[data-vfd-announce]');
@@ -258,6 +259,11 @@
     if (text === lastAnnounced) return;
     const first = lastAnnounced === null;
     lastAnnounced = text;
+    // Set by the server while idle, when a session ended in error.
+    if (!first && primary === CAST_FAILED) {
+      announce(['Cast failed', secondary].filter(Boolean).join('. '));
+      return;
+    }
     if (first || !text || currentState() !== 'live') return;
     announce(`Now playing: ${text}`);
   }
@@ -276,7 +282,8 @@
       notePrimary(data.primary);
       announceNowPlaying(data.primary, data.secondary);
       latestTiers = { primary: data.primary || '', secondary: data.secondary || '', tertiary: data.tertiary || '' };
-      if (!flashTimer) renderTiers(latestTiers);
+      if (castFrom !== null && data.primary !== castFrom && data.primary !== 'STANDBY') endPending();
+      if (!flashTimer && castFrom === null) renderTiers(latestTiers);
       const uptime = document.querySelector('[data-vfd-uptime]');
       renderQueue(data.queueCurrent, data.queueTotal);
       if (uptime) uptime.textContent = data.uptime || '';
@@ -306,6 +313,7 @@
   }
 
   function flash(primary, secondary, tertiary) {
+    endPending();
     if (flashTimer) clearTimeout(flashTimer);
     renderTiers({ primary: primary || '', secondary: secondary || '', tertiary: tertiary || '' });
     announce([primary, secondary, tertiary].filter(Boolean).join('. '));
@@ -315,7 +323,47 @@
     }, FLASH_MS);
   }
 
-  window.Chassis.vfd = { flash };
+  // Cast in flight: the request (and the source probe behind it) can take
+  // seconds, so the display says CASTING from the key press until the new
+  // session's title arrives. pending() returns settle(reason): call it when
+  // the request ends, with the refusal text or nothing if it was accepted.
+  // An accepted cast still gives the display back after PENDING_SETTLE_MS,
+  // because recasting the current title changes nothing on screen.
+  const PENDING_SETTLE_MS = 5000;
+  let castFrom = null; // primary on screen when the cast was asked for
+  let castSeq = 0;
+  let castTimer = null;
+
+  function endPending() {
+    castFrom = null;
+    if (castTimer) clearTimeout(castTimer);
+    castTimer = null;
+  }
+
+  function pending(label) {
+    endPending();
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = null;
+    castSeq += 1;
+    const seq = castSeq;
+    castFrom = latestTiers ? latestTiers.primary : '';
+    renderTiers({ primary: 'CASTING', secondary: label || 'CONTACTING SOURCE', tertiary: '' });
+    announce(label ? `Casting ${label}` : 'Casting');
+    return function settle(reason) {
+      if (seq !== castSeq) return; // a later cast owns the display
+      if (reason) {
+        flash(CAST_FAILED, reason === CAST_FAILED ? 'COULD NOT START PLAYBACK' : reason);
+        return;
+      }
+      if (castFrom === null) return;
+      castTimer = setTimeout(() => {
+        endPending();
+        if (latestTiers && !flashTimer) renderTiers(latestTiers);
+      }, PENDING_SETTLE_MS);
+    };
+  }
+
+  window.Chassis.vfd = { flash, pending };
 
   function initialVfdRender() {
     const primary = document.querySelector('[data-vfd-primary]');

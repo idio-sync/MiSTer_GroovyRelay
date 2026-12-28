@@ -208,7 +208,7 @@ func TestIdleSnapshot_AllFieldsPopulated(t *testing.T) {
 		VFD: VFDData{
 			State:        string(StateIdle),
 			Primary:      "STANDBY",
-			Secondary:    "MISTER LINK OK · 4MS · 12 PRESETS · 90 CHANNELS · PASTE URL OR PICK PRESET",
+			Secondary:    "PASTE URL TO CAST",
 			QueueCurrent: 0,
 			QueueTotal:   0,
 			SystemTime:   "22:47",
@@ -1233,10 +1233,10 @@ func TestHandleIndex_RendersMeterGhostSegmentsAccessibly(t *testing.T) {
 		`id="gonio-lbl">PHASE &middot; X/Y</span>`,
 		`<canvas id="throughput-canvas" width="220" height="120" role="img" aria-labelledby="throughput-lbl">`,
 		`<canvas id="throughput-canvas" width="220" height="120" role="img" aria-labelledby="throughput-lbl">Network throughput graph</canvas>`,
-		`id="throughput-lbl">NET &middot; 0.0 MB/S</span>`,
+		`id="throughput-lbl">NET &middot; 30 S</span>`,
 		`<canvas id="ack-canvas" width="220" height="120" role="img" aria-labelledby="ack-lbl">`,
 		`<canvas id="ack-canvas" width="220" height="120" role="img" aria-labelledby="ack-lbl">ACK latency graph</canvas>`,
-		`id="ack-lbl">ACK &middot; -- MS</span>`,
+		`id="ack-lbl">ACK &middot; 64 S</span>`,
 	} {
 		if !strings.Contains(meterHTML, want) {
 			t.Errorf("body missing accessible meter ghost markup %q", want)
@@ -2427,7 +2427,7 @@ func TestVFDLiveJSHandlesSourceEvents(t *testing.T) {
 			t.Errorf("vfd-live.js must not drive source buttons any more (found %q)", unwanted)
 		}
 	}
-	if !strings.Contains(string(vfd), "window.Chassis.vfd = { flash }") {
+	if !strings.Contains(string(vfd), "window.Chassis.vfd = { flash, pending }") {
 		t.Error("vfd-live.js must expose the input-info flash as window.Chassis.vfd.flash")
 	}
 	cluster, err := chassisStaticFS.ReadFile("static/source-cluster.js")

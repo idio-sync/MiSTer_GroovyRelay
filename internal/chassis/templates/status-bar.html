@@ -2,7 +2,7 @@
 {{htmlComment "chassis:status-bar"}}
 <div class="status-bar">
   <div class="power-cluster">
-    <button class="power-btn" type="button" data-power-btn aria-label="Panel power" aria-pressed="true" title="Panel power: press for standby (the bridge keeps running)">&#x23fb;</button>
+    <button class="power-btn" type="button" data-power-btn aria-label="Panel power" aria-pressed="true" title="Panel power: press for standby (the bridge keeps running)"><svg class="trn-glyph power-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5 3.8a5.5 5.5 0 1 0 6 0M8 1.5v6"/></svg></button>
     <div class="led-row">
       {{- /* Lamps are role=img, not role=status: seven polite live regions
              chatter. State changes are announced once via the VFD's

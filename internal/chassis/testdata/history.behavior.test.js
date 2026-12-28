@@ -92,6 +92,15 @@ class FakeNode {
     return false;
   }
 
+  querySelector(selector) {
+    for (const child of this.children) {
+      if (child.matches(selector)) return child;
+      const hit = child.querySelector(selector);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
   closest(selector) {
     let node = this;
     while (node) {
@@ -329,4 +338,18 @@ test('a failed recast surfaces the server chip and does not flash', async () => 
   assert.deepEqual(h.errors, ['NOT FOUND']);
   assert.equal(row.classes.has('recasting'), false);
   assert.equal(row.getAttribute('aria-busy'), null, 'aria-busy should be cleared after the request');
+});
+
+test('a recast reports progress and failure to the display', async () => {
+  const h = createHarness({
+    fetchResult: () => ({ ok: false, json: async () => ({ chip: 'NOT FOUND' }) }),
+  });
+  const calls = [];
+  h.window.Chassis.vfd = {
+    pending: (label) => { calls.push(['pending', label]); return (err) => calls.push(['settle', err]); },
+  };
+  h.emitHistory({ rows: [REPLAYABLE] });
+  h.clickRow(h.rows()[0]);
+  await settle();
+  assert.deepEqual(calls, [['pending', REPLAYABLE.title], ['settle', 'NOT FOUND']]);
 });

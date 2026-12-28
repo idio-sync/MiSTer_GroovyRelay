@@ -75,6 +75,21 @@ func snapshotFromSession(cfg Config, sv SessionViewer, vv VisualizerViewer, volv
 	return snapshotFromStatusView(cfg, sv.StatusHomeView(), vv, volv, tv, aux, now)
 }
 
+// castFailureHold is how long the idle display keeps a failed cast's reason
+// up: long enough to look over from the source device and read it.
+const castFailureHold = 30 * time.Second
+
+func castFailureText(reason core.FailureReason) string {
+	switch reason {
+	case core.FailureMisterUnreachable:
+		return "MISTER NOT RESPONDING"
+	case core.FailureSourceUnplayable:
+		return "SOURCE COULD NOT BE PLAYED"
+	default:
+		return "PLAYBACK ERROR"
+	}
+}
+
 // snapshotFromStatusView is snapshotFromSession's worker variant for
 // callers that already hold a StatusHomeView (Server.buildSnapshot reads
 // the view once and reuses it for both transport data and meter
@@ -91,7 +106,13 @@ func snapshotFromStatusView(cfg Config, view core.StatusHomeView, vv VisualizerV
 		// cfg.StartedAt; they remain valid in live state.
 		base.Transport = buildTransportData(view, tv, context.Background())
 	default:
-		// idle/unknown keep idleSnapshot data
+		// idle/unknown keep idleSnapshot data, except that a cast that
+		// just died says so before the display returns to STANDBY.
+		if f := view.LastFailure; !f.At.IsZero() && now.Sub(f.At) < castFailureHold {
+			base.VFD.Primary = "CAST FAILED"
+			base.VFD.Secondary = castFailureText(f.Reason)
+			base.VFD.Tertiary = f.Title
+		}
 	}
 	// Apply the live volume read AFTER the live branch's
 	// base.Transport = buildTransportData(...) so a live overwrite cannot

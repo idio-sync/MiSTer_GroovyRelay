@@ -920,7 +920,6 @@ func idleSnapshot(cfg Config, now time.Time) ReceiverPageData {
 		VFD: VFDData{
 			State:        string(StateIdle),
 			Primary:      "STANDBY",
-			Secondary:    "MISTER LINK OK · 4MS · 12 PRESETS · 90 CHANNELS · PASTE URL OR PICK PRESET",
 			QueueCurrent: 0,
 			QueueTotal:   0,
 			SystemTime:   fmt.Sprintf("%02d:%02d", now.Hour(), now.Minute()),
@@ -1013,7 +1012,31 @@ func idleSnapshot(cfg Config, now time.Time) ReceiverPageData {
 	// Bridge catalog count to PresetsData so the preset-bank template
 	// can render "Browse full catalog (N)" without a template wrapper.
 	base.Presets.CatalogTotalChannels = base.Catalog.TotalChannels
+	base.VFD.Secondary = idleSecondary(base.Presets.filled(), base.Catalog.TotalChannels)
 	return base
+}
+
+// idleSecondary is the standby line under STANDBY: what is there to play,
+// and how to start it. It states only counts the bridge actually holds.
+func idleSecondary(presets, channels int) string {
+	var parts []string
+	hint := "PASTE URL TO CAST"
+	if channels > 0 {
+		parts = append(parts, countLabel(channels, "CHANNEL"))
+		hint = "PASTE URL OR PICK CHANNEL"
+	}
+	if presets > 0 {
+		parts = append([]string{countLabel(presets, "PRESET")}, parts...)
+		hint = "PASTE URL OR PICK PRESET"
+	}
+	return strings.Join(append(parts, hint), " · ")
+}
+
+func countLabel(n int, noun string) string {
+	if n != 1 {
+		noun += "S"
+	}
+	return fmt.Sprintf("%d %s", n, noun)
 }
 
 func localFilesStatusLED(reg *adapters.Registry) StatusLEDData {
@@ -1090,6 +1113,17 @@ func idleCatalogData(cfg Config) CatalogData {
 		cfg.PresetViewer.Presets(),
 		"",
 	)
+}
+
+// filled counts the memory slots that hold a preset.
+func (p PresetsData) filled() int {
+	n := 0
+	for _, slot := range p.Slots {
+		if slot.Filled {
+			n++
+		}
+	}
+	return n
 }
 
 // buildPresetsData hydrates a PresetsData from a PresetViewer (or an

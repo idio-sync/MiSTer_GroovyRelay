@@ -182,6 +182,11 @@
     const provider = card.dataset.provider;
     const channel = card.dataset.channel;
     if (!provider || !channel) return;
+    const settle = window.Chassis?.vfd?.pending?.(card.querySelector('.name')?.textContent);
+    const fail = (chip) => {
+      reportChip(chip);
+      settle?.(chip || 'CAST FAILED');
+    };
     try {
       const body = new URLSearchParams({ provider, channel });
       const resp = await fetch('/ui/streams/cast', {
@@ -191,9 +196,10 @@
         body: body.toString(),
       });
       const json = await resp.json().catch(() => ({ ok: false, chip: 'CAST FAILED' }));
-      if (!json.ok) reportChip(json.chip);
+      if (!json.ok) fail(json.chip);
+      else settle?.();
     } catch (_) {
-      reportChip('CAST FAILED');
+      fail('NETWORK ERROR');
     }
   }
 

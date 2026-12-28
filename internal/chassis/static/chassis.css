@@ -385,6 +385,15 @@ body.receiver .power-btn {
   user-select: none;
 }
 
+body.receiver .power-btn .power-glyph {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
 body.receiver .led-row {
   display: flex;
   gap: 14px;
@@ -1253,40 +1262,23 @@ body.receiver.idle .source-cluster .hw-btn.active {
   body.receiver .vfd .tier-tertiary { font-size: 11px; }
 }
 
-@container chassis (max-width: 1180px) {
-  body.receiver .vfd-source-row {
-    grid-template-columns: minmax(0, 1fr) minmax(270px, 34%);
-  }
-
-  /* Two balanced rows beside the VFD: 3 + 3, or 4 + 3 with seven keys. */
-  body.receiver .vfd-source-row .source-cluster {
-    width: 100%;
-    grid-auto-flow: row;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: 1fr 1fr;
-  }
-
-  body.receiver .vfd-source-row .source-cluster:has(> .lamp:nth-child(7)) {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  body.receiver .vfd-source-row .source-cluster .hw-btn {
-    padding: 10px 14px 10px 26px;
-  }
-}
-
-@container chassis (max-width: 900px) {
+/* Side by side, a narrower chassis squeezes the glass until its clock panel
+   has to go and the lamps outgrow it. Stack them first: full-width glass,
+   lamps in one row beneath. */
+@container chassis (max-width: 1280px) {
   body.receiver .vfd-source-row {
     grid-template-columns: 1fr;
   }
 
-  /* Stacked under the VFD: back to one full-width row. */
   body.receiver .vfd-source-row .source-cluster {
+    width: 100%;
     grid-auto-flow: column;
     grid-template-columns: none;
     grid-template-rows: 1fr;
   }
+}
 
+@container chassis (max-width: 900px) {
   body.receiver .vfd-source-row .source-cluster .hw-btn {
     min-width: 0;
     padding: 7px 8px 7px 18px;
@@ -1931,7 +1923,7 @@ body.receiver .tr-vu {
   display: flex;
   gap: 8px;
   align-items: center;
-  width: clamp(224px, 19.2vw, 384px);
+  width: clamp(264px, 19.2vw, 384px);
   height: 28px;
   padding: 2px 10px;
   overflow: hidden;
@@ -2124,6 +2116,23 @@ body.receiver.idle .meter-screen--compact .meter-mid-row .stat .v {
   text-shadow: none;
 }
 
+/* Below full width the side columns share what the centre leaves instead of
+   reserving a fixed width, so no readout prints over its neighbour. */
+@container chassis (max-width: 1420px) {
+  body.receiver .meter-screen.meter-screen--compact .meter-row {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+}
+
+/* Then the secondary readouts drop out, least useful first. */
+@container chassis (max-width: 1280px) {
+  body.receiver .meter-screen--compact .meter-readout-line .net-grp .grp.speed-grp,
+  body.receiver .meter-screen--compact .meter-source-strip .buf-bar,
+  body.receiver .meter-screen--compact .meter-source-strip .grp:has([data-meter-crop]) {
+    display: none;
+  }
+}
+
 @container chassis (max-width: 1180px) {
   body.receiver .meter-screen--compact .throughput-wrap,
   body.receiver .meter-screen--compact .ack-wrap {
@@ -2132,6 +2141,23 @@ body.receiver.idle .meter-screen--compact .meter-mid-row .stat .v {
 
   body.receiver .meter-screen--compact .meter-readout-line .net-grp .grp.speed-grp,
   body.receiver .meter-screen--compact .meter-readout-line .net-grp .grp.link-grp {
+    display: none;
+  }
+
+  body.receiver .meter-screen--compact .gonio-wrap {
+    display: none;
+  }
+}
+
+@container chassis (min-width: 761px) and (max-width: 1180px) {
+  /* The level/phase/LUFS cluster keeps its full width here. */
+  body.receiver .meter-screen.meter-screen--compact .meter-row.meter-readout-line {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+}
+
+@container chassis (min-width: 761px) and (max-width: 960px) {
+  body.receiver .meter-screen--compact .meter-source-strip .grp:has([data-meter-audio-out]) {
     display: none;
   }
 }
@@ -2153,16 +2179,13 @@ body.receiver.idle .meter-screen--compact .meter-mid-row .stat .v {
     gap: 10px;
   }
 
-  body.receiver .meter-screen--compact .gonio-wrap {
-    display: none;
-  }
-
   body.receiver .tr-vu .ch-bar {
     width: 64px;
     min-width: 64px;
   }
 
   body.receiver .tr-vu {
+    width: 224px;
     padding: 4px 6px;
     column-gap: 3px;
   }
@@ -2233,7 +2256,7 @@ body.receiver.idle .meter-screen--compact .meter-mid-row .stat .v {
 /* ---- 8. Transport row + seek bar ---- */
 body.receiver .transport-strip {
   display: grid;
-  grid-template-columns: 80px auto minmax(160px, 1fr) auto auto auto;
+  grid-template-columns: 80px auto minmax(160px, 1fr) auto auto;
   gap: 12px;
   align-items: center;
 }
@@ -2924,6 +2947,29 @@ body.receiver.settings-open .gear-btn {
   text-shadow: 0 0 4px var(--vfd-glow-soft);
 }
 
+/* Tablet: keys, seek bar and clock no longer fit on one line; the clock
+   lost its total. The seek bar takes a full-width row of its own. */
+@container chassis (min-width: 601px) and (max-width: 700px) {
+  body.receiver .seek-time {
+    padding: 6px 8px;
+  }
+
+  body.receiver .seek-time .pct {
+    display: none;
+  }
+}
+
+@container chassis (min-width: 601px) and (max-width: 860px) {
+  body.receiver .transport-strip {
+    grid-template-columns: 80px 1fr auto auto;
+  }
+
+  body.receiver .seek-bar {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+
 @container chassis (max-width: 600px) {
   body.receiver .transport-strip {
     grid-template-columns: 60px auto 1fr auto auto;
@@ -3452,6 +3498,15 @@ body.receiver .cast-btn.disabled {
   cursor: not-allowed;
   text-shadow: none;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), inset 0 -1px 0 rgba(0, 0, 0, 0.4);
+}
+
+/* Request in flight: the key lights amber, like LOAD CORE while loading. */
+body.receiver .input-section[data-cast-state="submitting"] .cast-btn {
+  background: linear-gradient(180deg, oklch(0.84 0.16 75) 0%, oklch(0.62 0.15 70) 100%);
+  border-color: #3a2608;
+  color: #1c1204;
+  cursor: progress;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 0 12px oklch(0.82 0.18 75 / 0.35);
 }
 
 body.receiver .upload-btn {
@@ -7056,7 +7111,7 @@ body.receiver .audio-deck .deck-level {
   align-items: center;
   min-width: 204px;
 }
-/* TONE key: only the narrow deck folds sections (see @container 900px).
+/* TONE key: only the narrow deck folds sections (see @container 1000px).
    A latching key in MUTING's family: the cap sinks and its LED lights
    green ("engaged", as on LOUD/MONO) while tone/EQ/memory are unfolded;
    the legend sits below the cap on the same baseline as MUTING/VOLUME. */
@@ -7243,7 +7298,71 @@ body.receiver .audio-strip .sw-cell .switch.on::before {
   box-shadow: 0 0 5px color-mix(in oklch, var(--lamp-green) 80%, transparent), inset 0 0 1px rgba(255, 255, 255, 0.5);
 }
 body.receiver .sw-cell .sw-lbl { color: var(--silk); font: 700 9px 'Inter', sans-serif; letter-spacing: var(--silk-track-legend); text-transform: uppercase; }
-@container chassis (max-width: 900px) {
+/* The deck at full size needs about 1450px of window. Rather than let its
+   right end (the volume knob) scroll out of reach, it gives way in steps:
+   tighten, then move the memory section to a second row, then fold. */
+@container chassis (max-width: 1420px) {
+  body.receiver .audio-deck {
+    gap: 14px;
+    padding: 16px 14px;
+  }
+
+  body.receiver .audio-deck .knob-row {
+    gap: 6px;
+  }
+
+  body.receiver .audio-deck .dsp-knob {
+    width: 60px;
+  }
+
+  body.receiver .eq-bank {
+    gap: 8px;
+  }
+
+  body.receiver .audio-deck .deck-level {
+    min-width: 186px;
+  }
+}
+
+@container chassis (min-width: 1001px) and (max-width: 1200px) {
+  body.receiver .audio-deck {
+    display: grid;
+    grid-template-columns: auto 1px auto 1px auto;
+    justify-content: space-between;
+  }
+
+  body.receiver .audio-deck > .deck-level {
+    grid-area: 1 / 5;
+  }
+
+  /* DOM order is tone | eq | memory | level: the last divider moves up
+     beside Level, the one before it turns into the rule between rows. */
+  body.receiver .audio-deck > #dsp-memory + .deck-div {
+    grid-area: 1 / 4;
+  }
+
+  body.receiver .audio-deck > #dsp-eq + .deck-div {
+    grid-area: 2 / 1 / auto / -1;
+    width: auto;
+    height: 1px;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04);
+  }
+
+  body.receiver .audio-deck > #dsp-memory {
+    grid-row: 3;
+    grid-column: 1 / -1;
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 20px;
+  }
+
+  body.receiver .audio-deck > #dsp-memory .sw-grid {
+    grid-template-columns: repeat(4, auto);
+  }
+}
+
+@container chassis (max-width: 1000px) {
   body.receiver .audio-deck {
     gap: 14px;
     padding: 14px;
@@ -7253,12 +7372,34 @@ body.receiver .sw-cell .sw-lbl { color: var(--silk); font: 700 9px 'Inter', sans
      on the faceplate; tone/EQ/memory fold behind the TONE key. */
   body.receiver .audio-deck > .deck-level {
     order: -1;
+    flex-shrink: 0;
     min-width: 0;
   }
 
   body.receiver .audio-strip:not(.tone-open) .audio-deck > .deck-sect:not(.deck-level),
   body.receiver .audio-strip:not(.tone-open) .audio-deck > .deck-div {
     display: none;
+  }
+
+  /* Folded, Level is all there is: one centred row, [MUTING] [VOLUME]
+     [TONE], with the TONE legend on the MUTING/VOLUME baseline. */
+  body.receiver .audio-strip:not(.tone-open) .audio-deck {
+    justify-content: center;
+  }
+
+  body.receiver .audio-deck > .deck-level {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: center;
+    column-gap: 14px;
+  }
+
+  body.receiver .audio-deck > .deck-level > .deck-cap {
+    grid-column: 1 / -1;
+  }
+
+  body.receiver .audio-deck > .deck-level > .tone-control {
+    align-self: stretch;
   }
 
   body.receiver .audio-deck .tone-control {
@@ -7307,6 +7448,24 @@ body.receiver .sw-cell .sw-lbl { color: var(--silk); font: 700 9px 'Inter', sans
 
   body.receiver .eq-range::-moz-range-thumb {
     width: 22px;
+  }
+}
+
+/* Unfolded on a tablet the sections wrap under Level instead of scrolling
+   sideways; phones keep the swipe row below. */
+@container chassis (min-width: 601px) and (max-width: 1000px) {
+  body.receiver .audio-strip.tone-open .audio-deck {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 18px 28px;
+  }
+
+  body.receiver .audio-strip.tone-open .audio-deck > .deck-level {
+    flex: 1 0 100%;
+  }
+
+  body.receiver .audio-strip.tone-open .audio-deck > .deck-div {
+    display: none;
   }
 }
 
@@ -7796,6 +7955,7 @@ body.receiver .source-cluster .hw-btn:focus-visible,
 body.receiver .trn:focus-visible,
 body.receiver .preset:focus-visible,
 body.receiver .load-core-btn:focus-visible,
+body.receiver .setup-finish:focus-visible,
 body.receiver .gear-btn:focus-visible,
 body.receiver .power-btn:focus-visible,
 body.receiver .cast-btn:focus-visible,
@@ -7827,7 +7987,7 @@ body.receiver.setup .setup-banner {
   margin: 0 0 12px;
   padding: 12px 16px;
   border: 1px solid oklch(0.25 0.04 175);
-  border-radius: 8px;
+  border-radius: 2px;
   background: oklch(0.10 0.03 175 / 0.85);
   color: var(--vfd-bright);
   display: flex;
@@ -7836,11 +7996,60 @@ body.receiver.setup .setup-banner {
   gap: 12px;
 }
 body.receiver.setup .setup-banner-title { font-weight: 600; margin: 0; flex: 1 1 100%; }
-body.receiver.setup .setup-checklist { list-style: none; margin: 0; padding: 0; display: flex; gap: 16px; }
-body.receiver.setup .setup-step::before { content: "○ "; opacity: .7; }
-body.receiver.setup .setup-step.done { opacity: .85; }
-body.receiver.setup .setup-step.done::before { content: "● "; opacity: 1; }
-body.receiver.setup .setup-finish[disabled] { opacity: .5; cursor: not-allowed; }
+body.receiver.setup .setup-checklist { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+body.receiver.setup .setup-step { display: flex; align-items: center; gap: 8px; }
+
+/* Step lamp: dark until the step is done, then green, like the LED row. */
+body.receiver.setup .setup-step::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 1px solid #3a3a40;
+  border-radius: 50%;
+  background: #0e0e10;
+}
+
+body.receiver.setup .setup-step.done::before {
+  border-color: transparent;
+  background: var(--lamp-green);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--lamp-green) 80%, transparent);
+}
+
+/* Same key as LOAD CORE: grey while locked, cyan legend once it is ready. */
+body.receiver.setup .setup-finish {
+  margin-left: auto;
+  padding: 8px 16px;
+  color: var(--vfd);
+  font: 600 10px 'Inter', sans-serif;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-shadow: 0 0 3px var(--vfd-glow-soft);
+  background: linear-gradient(180deg, #4a4a50 0%, #2a2a2e 50%, #1a1a1c 100%);
+  border: 1px solid #0a0a0b;
+  border-radius: 2px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.4),
+    0 1px 2px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+  transition: background 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 80ms;
+}
+
+body.receiver.setup .setup-finish:not([disabled]):hover {
+  background: linear-gradient(180deg, #5a5a60 0%, #35353b 100%);
+}
+
+body.receiver.setup .setup-finish:not([disabled]):active {
+  transform: translateY(1px);
+}
+
+body.receiver.setup .setup-finish[disabled] {
+  color: #9a9aa0;
+  text-shadow: none;
+  background: linear-gradient(180deg, #2c2c30 0%, #1a1a1c 100%);
+  cursor: not-allowed;
+}
 
 /* Cast-initiation controls are visually disabled while setup is active.
    The .setup-disabled class is applied by setup.js to the cast trigger
