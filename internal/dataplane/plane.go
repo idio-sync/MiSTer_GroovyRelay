@@ -430,6 +430,12 @@ const (
 	defaultAudioDelay         = 67 * time.Millisecond
 	coreProbeTimeout          = 200 * time.Millisecond
 	maxAudioDelayFields       = 16
+	// sourceExitGrace is how long the prebuffer waits, once ffmpeg has
+	// exited, for the frame reader to hand over what is left in the pipe.
+	sourceExitGrace = 250 * time.Millisecond
+	// sourceExitMaxUnderruns ends a session whose ffmpeg has exited but
+	// whose video pipe never reached EOF (~0.5 s of empty queue).
+	sourceExitMaxUnderruns = 30
 )
 
 // ErrNoVideo marks a session whose source ended before giving a single
@@ -462,7 +468,8 @@ type Plane struct {
 	// directly for handshake and lifecycle packets.
 	fieldSender    fieldSender
 	proc           processHandle
-	positionFields atomic.Int64  // fields emitted since session start; Position() derives ms
+	positionFields atomic.Int64  // source frames shown since session start; Position() derives ms
+	blitsTotal     atomic.Uint64 // field ticks since session start, duplicates included
 	framesTotal    atomic.Uint64 // ffmpeg frames consumed since session start
 	underruns      atomic.Uint64 // dataplane underruns since session start
 	wireBytes      atomic.Uint64 // post-LZ4 bytes sent since session start
@@ -755,7 +762,8 @@ func (p *Plane) SetAudioDSP(params audiodsp.Params) error {
 
 // Position returns the current playback offset since start. Seeded with
 // cfg.SeekOffsetMs; advanced by one modeline-derived field period
-// (periodMsNumer/periodMsDenom ms, exact) per tick. The timeline
+// (periodMsNumer/periodMsDenom ms, exact) per source frame shown, so it
+// freezes with the picture when the source stalls. The timeline
 // broadcaster (plex adapter) queries this every second; exact integer
 // math prevents drift relative to PMS's timestamps.
 func (p *Plane) Position() time.Duration {
@@ -771,16 +779,10 @@ func (p *Plane) resetPosition() {
 	p.positionFields.Store(0)
 }
 
-// BlitsTotal returns the cumulative count of fields emitted (one per
-// BLIT_FIELD_VSYNC) since this plane's Run() started. Same source as
-// Position(); exposed under a more general name for the status home.
-func (p *Plane) BlitsTotal() uint64 {
-	v := p.positionFields.Load()
-	if v < 0 {
-		return 0
-	}
-	return uint64(v)
-}
+// BlitsTotal returns the cumulative count of field ticks since this plane's
+// Run() started. Unlike Position() it includes underrun ticks: the status
+// home derives its drop percentage and speed from it.
+func (p *Plane) BlitsTotal() uint64 { return p.blitsTotal.Load() }
 
 // FramesTotal returns the cumulative count of ffmpeg frames consumed
 // (one per source field after deinterlace, equivalent for progressive).
@@ -859,8 +861,9 @@ func (p *Plane) LastACKAge() time.Duration {
 	return time.Since(time.Unix(0, ns))
 }
 
-// advancePosition increments the field counter by one. Called once per field
-// tick after a successful BLIT (or BLIT-dup) send.
+// advancePosition moves the reported position on by one field. Called once
+// per tick that showed a new source frame, never on a duplicate-field tick:
+// a pause after a source stall must resume from the picture on screen.
 func (p *Plane) advancePosition() {
 	p.positionFields.Add(1)
 }
@@ -1019,6 +1022,11 @@ func (p *Plane) initCompressionByte() byte {
 // and nil on a clean EOF; propagates spawn / handshake errors directly.
 func (p *Plane) Run(ctx context.Context) error {
 	defer close(p.done)
+	// The reader goroutines block on ctx when their queues are full. Run can
+	// end by itself (EOF, error, expired pause hold) while the caller's ctx
+	// is still live, so release them here or they pin the frame pool.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	var proc processHandle
 	if p.cfg.Frames != nil {
@@ -1307,6 +1315,14 @@ func (p *Plane) Run(ctx context.Context) error {
 		holding    bool
 		holdExpiry <-chan time.Time
 	)
+	// End-of-stream state. ffmpeg exits once its last frame is written, well
+	// before the queue has been shown, so its exit only sets sourceExited;
+	// the session ends when the video queue closes, plus tailTicks more
+	// fields to send the audio still in the delay ring.
+	var (
+		sourceExited bool
+		tailTicks    int
+	)
 	procDone := proc.Done()
 	p.inTickLoop.Store(true)
 	defer p.inTickLoop.Store(false)
@@ -1327,9 +1343,8 @@ func (p *Plane) Run(ctx context.Context) error {
 				_ = p.cfg.Sender.Send(groovy.BuildClose())
 				return ctx.Err()
 			}
-			sessionEndReason = "ffmpeg_exit"
-			_ = p.cfg.Sender.Send(groovy.BuildClose())
-			return nil
+			sourceExited = true
+			procDone = nil
 		case req := <-p.holdReq:
 			if holding {
 				req.reply <- true
@@ -1514,14 +1529,24 @@ func (p *Plane) Run(ctx context.Context) error {
 			fb, fbOK, fbClosed := pullVideoFrame(&videoPrebuffer, videoCh)
 			statWindow.observeQueues(len(videoCh), len(videoPrebuffer), len(audioCh), len(audioPrebuffer), audioRing.Len())
 			statWindow.observeVideoBacklogAfterPull(len(videoPrebuffer) + len(videoCh))
-			if fbClosed {
-				_ = p.cfg.Sender.Send(groovy.BuildClose())
+			// The video pipe closes when ffmpeg exits. If something else
+			// keeps it open, give up once the queue has stayed empty.
+			abandoned := !fbOK && !fbClosed && sourceExited && consecutiveUnderruns >= sourceExitMaxUnderruns
+			if fbClosed || abandoned {
 				if ctx.Err() != nil {
 					sessionEndReason = "context_cancelled"
+					_ = p.cfg.Sender.Send(groovy.BuildClose())
 					return ctx.Err()
 				}
-				sessionEndReason = "video_pipe_eof"
-				return nil
+				if abandoned || audioRing.Len() == 0 || tailTicks >= audioRing.Cap() {
+					sessionEndReason = "video_pipe_eof"
+					if abandoned {
+						sessionEndReason = "ffmpeg_exit"
+					}
+					_ = p.cfg.Sender.Send(groovy.BuildClose())
+					return nil
+				}
+				tailTicks++
 			}
 			if fbOK {
 				if consecutiveUnderruns >= 30 {
@@ -1547,6 +1572,9 @@ func (p *Plane) Run(ctx context.Context) error {
 				if !sendStats.skipped {
 					p.framesTotal.Add(1)
 				}
+				p.advancePosition()
+			} else if fbClosed {
+				p.holdField(frameNum, emitField) // end of stream, not an underrun
 			} else {
 				if consecutiveUnderruns == 0 {
 					consecutiveUnderrunFrom = time.Now()
@@ -1597,7 +1625,11 @@ func (p *Plane) Run(ctx context.Context) error {
 					}
 				}
 				if p.audioReady.Load() {
-					if oldest := audioRing.PopIfBeyond(audioDelayN); len(oldest) > 0 {
+					delayN := audioDelayN
+					if fbClosed {
+						delayN = 0 // no more video to wait for; play out the ring
+					}
+					if oldest := audioRing.PopIfBeyond(delayN); len(oldest) > 0 {
 						if p.audioMeter != nil {
 							p.audioMeter.Observe(oldest, audioChans, audioRate)
 						}
@@ -1606,8 +1638,7 @@ func (p *Plane) Run(ctx context.Context) error {
 				}
 			}
 			statWindow.observeQueues(len(videoCh), len(videoPrebuffer), len(audioCh), len(audioPrebuffer), audioRing.Len())
-			// Advance reported position by one field period.
-			p.advancePosition()
+			p.blitsTotal.Add(1)
 			if correction, ok := rasterCorrection(latestACK, p.cfg.Modeline, linePeriod, fieldPeriod, lastCorrectedEcho); ok {
 				clock.correct(correction)
 				lastCorrectedEcho = latestACK.FrameEcho
@@ -2359,13 +2390,15 @@ func scalePCMVolumeInPlace(pcm []byte, volume int) {
 // from ffmpeg in PTS order.
 //
 // Returns the captured frames/chunks plus an exitReason:
-//   - "" — target hit, caller should start the tick loop with these
+//   - "" — target hit, or the source ended after fewer frames (a very
+//     short clip); caller should start the tick loop with these
 //     prebuffers.
 //   - "context_cancelled" — ctx cancelled mid-wait; caller MUST return
 //     ctx.Err() and release the captured frames to the pool.
-//   - "ffmpeg_exit" — proc.Done fired before target hit; caller MUST
-//     return a startup error and release captured frames.
-//   - "video_pipe_eof" — videoCh closed mid-wait; same as ffmpeg_exit.
+//   - "ffmpeg_exit" — ffmpeg exited without producing a frame; caller
+//     MUST return a startup error.
+//   - "video_pipe_eof" — videoCh closed without a frame; same as
+//     ffmpeg_exit.
 //   - "timeout" — hard timeout fired with partial buffer; caller
 //     proceeds to the tick loop, which will holdField until ffmpeg
 //     catches up. The captured frames (if any) still feed the loop.
@@ -2390,12 +2423,26 @@ func (p *Plane) prebuffer(
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	start := time.Now()
+	eofReason := "video_pipe_eof"
+	var exitGrace <-chan time.Time
 	for len(video) < target {
 		select {
 		case <-ctx.Done():
 			return video, audio, "context_cancelled"
 		case <-procDone:
-			return video, audio, "ffmpeg_exit"
+			// A clip shorter than the target can already be over. Its frames
+			// are still on their way from the pipe, so wait for videoCh to
+			// close rather than discarding them.
+			procDone = nil
+			eofReason = "ffmpeg_exit"
+			graceTimer := time.NewTimer(sourceExitGrace)
+			defer graceTimer.Stop()
+			exitGrace = graceTimer.C
+		case <-exitGrace:
+			if len(video) > 0 {
+				return video, audio, ""
+			}
+			return video, audio, eofReason
 		case <-deadline.C:
 			slog.Warn("prebuffer timeout; starting tick loop with partial buffer",
 				"got", len(video), "want", target,
@@ -2404,11 +2451,16 @@ func (p *Plane) prebuffer(
 			return video, audio, "timeout"
 		case fb, ok := <-videoCh:
 			if !ok {
-				return video, audio, "video_pipe_eof"
+				if len(video) > 0 {
+					return video, audio, ""
+				}
+				return video, audio, eofReason
 			}
 			video = append(video, fb)
 		case pcm, ok := <-audioCh:
-			if ok && len(pcm) > 0 {
+			if !ok {
+				audioCh = nil // a closed channel would spin this select
+			} else if len(pcm) > 0 {
 				audio = append(audio, pcm)
 			}
 		case a := <-acks:

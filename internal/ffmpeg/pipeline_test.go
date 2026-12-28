@@ -1172,76 +1172,54 @@ func fakeFFmpegWithBrokenDrawText(t *testing.T) string {
 	return path
 }
 
-// TestBuildFilterChain_LogicalCanvasAndAnamorphicStretch verifies the PAR-aware
-// pipeline: the source is fitted into a 4:3 square-pixel canvas
-// (OutputHeight × 4/3, OutputHeight) and the chain ends with an anamorphic
-// stretch to (OutputWidth, OutputHeight). The CRT's non-square pixels
-// (NTSC 8:9 etc.) undo the stretch on display so the picture lands at correct
-// 4:3 aspect on screen.
-func TestBuildFilterChain_LogicalCanvasAndAnamorphicStretch(t *testing.T) {
+// TestBuildFilterChain_FitsStraightIntoRaster verifies the PAR-aware fit: the
+// source is scaled once, by its display aspect relative to the 4:3 screen,
+// straight to raster pixels. The CRT's non-square pixels (NTSC 8:9 etc.) then
+// show it at the correct aspect.
+func TestBuildFilterChain_FitsStraightIntoRaster(t *testing.T) {
 	cases := []struct {
-		name                       string
-		outputW, outputH           int
-		mode                       string
-		cropRect                   *CropRect
-		wantLogicalScale           string
-		wantLogicalPadOrCrop       string
-		wantFinalAnamorphicStretch string
+		name             string
+		outputW, outputH int
+		mode             string
+		cropRect         *CropRect
+		want             string
 	}{
 		{
-			name:                       "NTSC 480i letterbox → 640x480 logical, stretch to 720x480",
-			outputW:                    720,
-			outputH:                    480,
-			mode:                       "letterbox",
-			wantLogicalScale:           "scale=w='min(640,2*round(480*dar/2))':h='min(480,2*round(640/dar/2))'",
-			wantLogicalPadOrCrop:       "pad=w=640:h=480:x=(ow-iw)/2:y=(oh-ih)/2:color=black",
-			wantFinalAnamorphicStretch: "scale=w=720:h=480",
+			name:    "NTSC 480i letterbox",
+			outputW: 720, outputH: 480,
+			mode: "letterbox",
+			want: "scale=w='min(720,2*round(720*dar*3/8))':h='min(480,2*round(480*4/dar/6))',setsar=8/9,pad=w=720:h=480:x=(ow-iw)/2:y=(oh-ih)/2:color=black",
 		},
 		{
-			name:                       "NTSC 240p letterbox → 320x240 logical, stretch to 720x240",
-			outputW:                    720,
-			outputH:                    240,
-			mode:                       "letterbox",
-			wantLogicalScale:           "scale=w='min(320,2*round(240*dar/2))':h='min(240,2*round(320/dar/2))'",
-			wantLogicalPadOrCrop:       "pad=w=320:h=240:x=(ow-iw)/2:y=(oh-ih)/2:color=black",
-			wantFinalAnamorphicStretch: "scale=w=720:h=240",
+			name:    "NTSC 240p letterbox",
+			outputW: 720, outputH: 240,
+			mode: "letterbox",
+			want: "scale=w='min(720,2*round(720*dar*3/8))':h='min(240,2*round(240*4/dar/6))',setsar=4/9,pad=w=720:h=240:x=(ow-iw)/2:y=(oh-ih)/2:color=black",
 		},
 		{
-			name:                       "PAL 576i letterbox → 768x576 logical, stretch to 720x576",
-			outputW:                    720,
-			outputH:                    576,
-			mode:                       "letterbox",
-			wantLogicalScale:           "scale=w='min(768,2*round(576*dar/2))':h='min(576,2*round(768/dar/2))'",
-			wantLogicalPadOrCrop:       "pad=w=768:h=576:x=(ow-iw)/2:y=(oh-ih)/2:color=black",
-			wantFinalAnamorphicStretch: "scale=w=720:h=576",
+			name:    "PAL 576i letterbox",
+			outputW: 720, outputH: 576,
+			mode: "letterbox",
+			want: "scale=w='min(720,2*round(720*dar*3/8))':h='min(576,2*round(576*4/dar/6))',setsar=16/15,pad=w=720:h=576:x=(ow-iw)/2:y=(oh-ih)/2:color=black",
 		},
 		{
-			name:                       "PAL 288p letterbox → 384x288 logical, stretch to 720x288",
-			outputW:                    720,
-			outputH:                    288,
-			mode:                       "letterbox",
-			wantLogicalScale:           "scale=w='min(384,2*round(288*dar/2))':h='min(288,2*round(384/dar/2))'",
-			wantLogicalPadOrCrop:       "pad=w=384:h=288:x=(ow-iw)/2:y=(oh-ih)/2:color=black",
-			wantFinalAnamorphicStretch: "scale=w=720:h=288",
+			name:    "PAL 288p letterbox",
+			outputW: 720, outputH: 288,
+			mode: "letterbox",
+			want: "scale=w='min(720,2*round(720*dar*3/8))':h='min(288,2*round(288*4/dar/6))',setsar=8/15,pad=w=720:h=288:x=(ow-iw)/2:y=(oh-ih)/2:color=black",
 		},
 		{
-			name:                       "NTSC 480i zoom → 640x480 logical cover-scale + crop, stretch to 720x480",
-			outputW:                    720,
-			outputH:                    480,
-			mode:                       "zoom",
-			wantLogicalScale:           "scale=w='max(640,2*round(480*dar/2))':h='max(480,2*round(640/dar/2))'",
-			wantLogicalPadOrCrop:       "crop=640:480",
-			wantFinalAnamorphicStretch: "scale=w=720:h=480",
+			name:    "NTSC 480i zoom",
+			outputW: 720, outputH: 480,
+			mode: "zoom",
+			want: "scale=w='max(720,2*round(720*dar*3/8))':h='max(480,2*round(480*4/dar/6))',setsar=8/9,crop=720:480",
 		},
 		{
-			name:                       "NTSC 480i auto+CropRect uses logical canvas",
-			outputW:                    720,
-			outputH:                    480,
-			mode:                       "auto",
-			cropRect:                   &CropRect{W: 1920, H: 800, X: 0, Y: 140},
-			wantLogicalScale:           "scale=w='min(640,2*round(480*dar/2))':h='min(480,2*round(640/dar/2))'",
-			wantLogicalPadOrCrop:       "pad=w=640:h=480:x=(ow-iw)/2:y=(oh-ih)/2:color=black",
-			wantFinalAnamorphicStretch: "scale=w=720:h=480",
+			name:    "NTSC 480i auto+CropRect",
+			outputW: 720, outputH: 480,
+			mode:     "auto",
+			cropRect: &CropRect{W: 1920, H: 800, X: 0, Y: 140},
+			want:     "scale=w='min(720,2*round(720*dar*3/8))':h='min(480,2*round(480*4/dar/6))',setsar=8/9,pad=w=720:h=480:x=(ow-iw)/2:y=(oh-ih)/2:color=black",
 		},
 	}
 	for _, tc := range cases {
@@ -1253,16 +1231,11 @@ func TestBuildFilterChain_LogicalCanvasAndAnamorphicStretch(t *testing.T) {
 				CropRect: tc.cropRect,
 			}
 			chain := buildFilterChain(spec)
-			for _, want := range []string{tc.wantLogicalScale, tc.wantLogicalPadOrCrop, tc.wantFinalAnamorphicStretch} {
-				if !strings.Contains(chain, want) {
-					t.Errorf("chain missing %q\nchain=%s", want, chain)
-				}
+			if !strings.Contains(chain, tc.want) {
+				t.Errorf("chain missing %q\nchain=%s", tc.want, chain)
 			}
-			// The anamorphic stretch must be the last scale step (after pad/crop, before subtitles).
-			lastScale := strings.LastIndex(chain, "scale=w=")
-			anamorphicIdx := strings.Index(chain, tc.wantFinalAnamorphicStretch)
-			if lastScale != anamorphicIdx {
-				t.Errorf("anamorphic stretch %q is not the final scale step in %s", tc.wantFinalAnamorphicStretch, chain)
+			if got := strings.Count(chain, "scale=w="); got != 1 {
+				t.Errorf("picture is resampled %d times, want once: %s", got, chain)
 			}
 		})
 	}
@@ -1374,10 +1347,10 @@ func TestBuildFilterChain_NoStretchWhenLogicalEqualsOutput(t *testing.T) {
 	}
 }
 
-// TestBuildFilterChain_SubtitlesAfterAnamorphicStretch keeps subtitle glyphs
-// proportioned in screen space (post-stretch) rather than logical space, so
-// the CRT shows them at the operator-expected size.
-func TestBuildFilterChain_SubtitlesAfterAnamorphicStretch(t *testing.T) {
+// TestBuildFilterChain_SubtitlesAfterFit keeps subtitles on the fitted,
+// padded picture: glyphs are drawn at raster resolution and can use the
+// letterbox bars.
+func TestBuildFilterChain_SubtitlesAfterFit(t *testing.T) {
 	spec := PipelineSpec{
 		SourceProbe: &ProbeResult{Width: 1920, Height: 1080, FrameRate: 23.976},
 		OutputWidth: 720, OutputHeight: 480,
@@ -1385,11 +1358,7 @@ func TestBuildFilterChain_SubtitlesAfterAnamorphicStretch(t *testing.T) {
 		SubtitlePath: "/tmp/x.srt", SubtitleIndex: 0,
 	}
 	chain := buildFilterChain(spec)
-	stretchIdx := strings.Index(chain, "scale=w=720:h=480")
-	subIdx := strings.Index(chain, "subtitles=")
-	if stretchIdx < 0 || subIdx < 0 || subIdx <= stretchIdx {
-		t.Errorf("subtitles must follow the anamorphic stretch: %s", chain)
-	}
+	assertInOrder(t, chain, "scale=w=", "pad=w=720:h=480", "subtitles=")
 }
 
 // -----------------------------------------------------------------------------
