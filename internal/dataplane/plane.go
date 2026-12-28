@@ -3,6 +3,7 @@ package dataplane
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -436,6 +437,10 @@ const (
 	// whose video pipe never reached EOF (~0.5 s of empty queue).
 	sourceExitMaxUnderruns = 30
 )
+
+// ErrNoVideo marks a session whose source ended before giving a single
+// playable run of video: unreachable, unsupported or empty input.
+var ErrNoVideo = errors.New("source produced no video")
 
 // Plane streams one FFmpeg session to the MiSTer. One BLIT_FIELD_VSYNC per
 // 59.94 Hz tick, audio gated on the latest ACK's audio-ready bit, and a
@@ -1199,9 +1204,9 @@ func (p *Plane) Run(ctx context.Context) error {
 			return ctx.Err()
 		}
 		if prebufferExit == "ffmpeg_exit" {
-			return fmt.Errorf("ffmpeg exited during prebuffer")
+			return fmt.Errorf("ffmpeg exited during prebuffer: %w", ErrNoVideo)
 		}
-		return fmt.Errorf("video pipe closed during prebuffer")
+		return fmt.Errorf("video pipe closed during prebuffer: %w", ErrNoVideo)
 	}
 	// "timeout" or "" — proceed to the tick loop. On timeout, the tick
 	// loop's existing underrun → holdField path covers the gap until

@@ -119,6 +119,7 @@ func TestSourceEnvelopeFromSnapshotIncludesStableActionsForEveryButton(t *testin
 		"DLNA":     "",
 		"SPOTIFY":  "",
 		"AIRPLAY":  "",
+		"INPUT":    "",
 		"AUX":      "aux-start",
 	}
 	if len(env.Buttons) != len(wantActions) {

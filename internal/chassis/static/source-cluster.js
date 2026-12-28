@@ -5,11 +5,14 @@
     return;
   }
 
-  const KNOWN_SOURCES = ['streams', 'plex', 'jellyfin', 'dlna', 'spotify', 'airplay', 'url', 'local', 'localfiles', 'aux'];
+  const KNOWN_SOURCES = ['streams', 'plex', 'jellyfin', 'dlna', 'spotify', 'airplay', 'input', 'aux'];
+  // Started from the INPUT row, so they share its lamp.
+  const INPUT_SOURCES = ['url', 'torrent', 'localfiles'];
 
   function normalizeSourceID(source) {
     if (!source || typeof source !== 'string') return '';
     const id = source.toLowerCase();
+    if (INPUT_SOURCES.indexOf(id) >= 0) return 'input';
     return KNOWN_SOURCES.indexOf(id) >= 0 ? id : '';
   }
 
@@ -129,6 +132,7 @@
     dlna: 'CAST FROM A DLNA APP',
     spotify: 'CAST FROM THE SPOTIFY APP',
     airplay: 'CAST WITH AIRPLAY',
+    input: 'PASTE A LINK OR PICK A FILE',
     aux: 'PRESS TO START CAPTURE',
   };
   const SETUP_HINT = 'PRESS AGAIN FOR SETUP';
@@ -161,13 +165,13 @@
 
   function openSetup(id) {
     document.body.classList.add('settings-open');
-    const tab = document.querySelector('.settings-tab[data-tab="adapters"]');
+    const section = document.querySelector(`[data-adapter-section="${id === 'input' ? 'url' : id}"]`);
+    // The section says which tab it lives on (STREAMS has one of its own).
+    const pane = section && section.closest('.settings-pane');
+    const tab = document.querySelector(`.settings-tab[data-tab="${pane ? pane.dataset.pane : 'sources'}"]`);
     if (tab && typeof tab.click === 'function') tab.click();
-    const section = document.querySelector(`[data-adapter-section="${id}"]`);
-    const field = section ? null : document.querySelector(`.settings-pane[data-pane="adapters"] [data-adapter="${id}"]`);
-    const target = section || (field && (field.closest('.settings-section') || field));
-    if (target && typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ block: 'start' });
+    if (section && typeof section.scrollIntoView === 'function') {
+      section.scrollIntoView({ block: 'start' });
     }
   }
 

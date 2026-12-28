@@ -47,11 +47,11 @@
   }
 
   function closedModeLabel(filled) {
-    return filled > 0 ? `Memory · drag to reorder · ${filled} / 12` : 'Memory · 0 / 12 slots';
+    return filled > 0 ? 'Memory · drag to reorder' : 'Memory';
   }
 
   function updateHeader(filled) {
-    if (presetCount) presetCount.textContent = '★ ' + filled;
+    if (presetCount) presetCount.textContent = `★ ${filled} / 12`;
     if (!modeLabel) return;
     const label = closedModeLabel(filled);
     modeLabel.dataset.closedText = label;
@@ -135,15 +135,21 @@
     const slot = btn.dataset.slot;
     if (!slot) return;
     if (window.Chassis?.setupBlocked?.()) return;
+    const settle = window.Chassis?.vfd?.pending?.(btn.querySelector('.name')?.textContent);
+    const fail = (chip) => {
+      reportError(chip);
+      settle?.(chip || 'CAST FAILED');
+    };
     try {
       const resp = await fetch('/ui/preset/' + encodeURIComponent(slot) + '/cast', {
         method: 'POST',
         credentials: 'same-origin',
       });
       const body = await resp.json().catch(() => ({ ok: false, chip: 'CAST FAILED' }));
-      if (!body.ok) reportError(body.chip);
+      if (!body.ok) fail(body.chip);
+      else settle?.();
     } catch (_) {
-      reportError('CAST FAILED');
+      fail('NETWORK ERROR');
     }
   });
 

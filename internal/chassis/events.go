@@ -63,6 +63,7 @@ type vfdEnvelope struct {
 	Primary      string `json:"primary"`
 	Secondary    string `json:"secondary"`
 	Tertiary     string `json:"tertiary"`
+	Legends      string `json:"legends"`
 	QueueCurrent int    `json:"queueCurrent"`
 	QueueTotal   int    `json:"queueTotal"`
 	Uptime       string `json:"uptime"`
@@ -77,6 +78,7 @@ func vfdEnvelopeFrom(v VFDData) vfdEnvelope {
 		Primary:      v.Primary,
 		Secondary:    v.Secondary,
 		Tertiary:     v.Tertiary,
+		Legends:      v.Legends,
 		QueueCurrent: v.QueueCurrent,
 		QueueTotal:   v.QueueTotal,
 		Uptime:       v.Uptime,
@@ -208,6 +210,7 @@ func vfdChanged(a, b VFDData) bool {
 	return a.Primary != b.Primary ||
 		a.Secondary != b.Secondary ||
 		a.Tertiary != b.Tertiary ||
+		a.Legends != b.Legends ||
 		a.QueueCurrent != b.QueueCurrent ||
 		a.QueueTotal != b.QueueTotal ||
 		a.Uptime != b.Uptime

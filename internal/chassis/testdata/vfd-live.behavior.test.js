@@ -228,6 +228,13 @@ function createHarness(initialState = 'idle', options = {}) {
         return null;
     }
   };
+  const legends = ['title', 'artist', 'album', 'date', 'index', 'text'].map((name) => {
+    const el = new FakeElement();
+    el.setAttribute('data-vfd-legend', name);
+    if ((options.legends || 'text').split(' ').includes(name)) el.classes.add('on');
+    return el;
+  });
+  document.querySelectorAll = (selector) => (selector === '[data-vfd-legend]' ? legends : []);
   document.dispatchEvent = () => {};
   // document.fonts is absent in the vm context — the guard in handleVfdEvent
   // checks `document.fonts && document.fonts.ready` so this is safe.
@@ -238,8 +245,12 @@ function createHarness(initialState = 'idle', options = {}) {
     window,
     // The retune flicker schedules a class-clear timer; record-only stubs keep
     // the synchronous tier updates under test unaffected.
-    setTimeout: (fn) => { timers.push(fn); return timers.length; },
-    clearTimeout() {},
+    setTimeout: (fn) => {
+      const run = () => { if (!run.cancelled) fn(); };
+      timers.push(run);
+      return run;
+    },
+    clearTimeout(run) { if (run) run.cancelled = true; },
     EventSource: FakeEventSource,
     CustomEvent: class {
       constructor(name, init) {
@@ -276,6 +287,7 @@ function createHarness(initialState = 'idle', options = {}) {
     lampCalls,
     timers,
     window,
+    lit: () => legends.filter((el) => el.classes.has('on')).map((el) => el.getAttribute('data-vfd-legend')).join(' '),
   };
 }
 
@@ -552,4 +564,95 @@ test('flash shows input info, holds live updates, then restores the latest', () 
   assert.equal(h.primary.textContent, 'Alien', 'restores the latest live text, not the pre-flash text');
   assert.equal(h.secondary.textContent, 'PLEX');
   assert.equal(h.tertiary.textContent, '');
+});
+
+// Cast in flight: between the key press and the first frame of the new
+// session the display says CASTING, and a cast that dies says why.
+function castHarness(state, primary) {
+  const h = createHarness(state);
+  h.frame = (p, s = '', t = '') => h.source.dispatch('vfd', {
+    data: JSON.stringify({ primary: p, secondary: s, tertiary: t }),
+  });
+  h.frame(primary);
+  return h;
+}
+
+test('pending shows CASTING until the display has something new to say', () => {
+  const h = castHarness('idle', 'STANDBY');
+  h.window.Chassis.vfd.pending('MTV 80s');
+  assert.equal(h.primary.textContent, 'CASTING');
+  assert.equal(h.secondary.textContent, 'MTV 80s');
+  assert.equal(h.announce.textContent, 'Casting MTV 80s');
+
+  h.frame('STANDBY', '3 PRESETS'); // uptime tick while the request runs
+  assert.equal(h.primary.textContent, 'CASTING');
+
+  h.frame('MTV 80s', 'STREAMS');
+  assert.equal(h.primary.textContent, 'MTV 80s');
+});
+
+test('a refused cast shows CAST FAILED with the reason, then the live text', () => {
+  const h = castHarness('idle', 'STANDBY');
+  const settle = h.window.Chassis.vfd.pending();
+  assert.equal(h.secondary.textContent, 'CONTACTING SOURCE');
+  settle('UNSUPPORTED URL');
+  assert.equal(h.primary.textContent, 'CAST FAILED');
+  assert.equal(h.secondary.textContent, 'UNSUPPORTED URL');
+  while (h.timers.length) h.timers.shift()();
+  assert.equal(h.primary.textContent, 'STANDBY');
+});
+
+test('an accepted cast that changes nothing on screen gives the display back', () => {
+  const h = castHarness('live', 'Alien');
+  h.window.Chassis.vfd.pending('Alien')();
+  assert.equal(h.primary.textContent, 'CASTING');
+  while (h.timers.length) h.timers.shift()();
+  assert.equal(h.primary.textContent, 'Alien');
+});
+
+test('an earlier cast settling does not end a later one', () => {
+  const h = castHarness('idle', 'STANDBY');
+  const first = h.window.Chassis.vfd.pending('One');
+  h.window.Chassis.vfd.pending('Two');
+  first('TIMED OUT');
+  assert.equal(h.primary.textContent, 'CASTING');
+  assert.equal(h.secondary.textContent, 'Two');
+});
+
+test('a session that dies announces the failure instead of a plain stop', () => {
+  const h = castHarness('live', 'Alien');
+  h.source.dispatch('state', { data: JSON.stringify({ state: 'idle' }) });
+  h.frame('CAST FAILED', 'MISTER NOT RESPONDING', 'Alien');
+  assert.equal(h.primary.textContent, 'CAST FAILED');
+  assert.equal(h.announce.textContent, 'Cast failed. MISTER NOT RESPONDING');
+});
+
+test('a refusal with no detail does not repeat itself on both lines', () => {
+  const h = castHarness('idle', 'STANDBY');
+  h.window.Chassis.vfd.pending()('CAST FAILED');
+  assert.equal(h.primary.textContent, 'CAST FAILED');
+  assert.equal(h.secondary.textContent, 'COULD NOT START PLAYBACK');
+});
+
+test('the legends follow the display: title rows while playing, TEXT for messages', () => {
+  const h = createHarness('live', { legends: 'title' });
+  h.source.dispatch('vfd', {
+    data: JSON.stringify({ primary: 'Blue Monday', secondary: 'New Order', tertiary: 'PC&L', legends: 'title artist album' }),
+  });
+  assert.equal(h.lit(), 'title artist album');
+
+  h.window.Chassis.vfd.flash('PLEX', 'READY', '');
+  assert.equal(h.lit(), 'text', 'a message is up');
+  h.timers.splice(0).forEach((run) => run());
+  assert.equal(h.lit(), 'title artist album', 'the live rows are back');
+
+  h.window.Chassis.vfd.pending('LINK');
+  assert.equal(h.lit(), 'text', 'CASTING is a message');
+});
+
+test('a message before the first event gives the server legends back', () => {
+  const h = createHarness('live', { legends: 'title artist' });
+  h.window.Chassis.vfd.flash('PLEX', 'READY', '');
+  h.timers.splice(0).forEach((run) => run());
+  assert.equal(h.lit(), 'title artist');
 });

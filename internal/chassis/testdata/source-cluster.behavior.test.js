@@ -61,18 +61,20 @@ function createHarness() {
     new FakeLamp('streams'),
     new FakeLamp('plex'),
     new FakeLamp('jellyfin'),
+    new FakeLamp('input'),
     new FakeLamp('aux', { 'data-source-action': 'aux-start' }),
   ];
   const handlers = new Map();
   const flashes = [];
   const timers = [];
   const bodyClasses = new Set();
-  const tab = { clicks: 0, click() { this.clicks += 1; } };
-  const plexField = {
+  const pane = { dataset: { pane: 'sources' } };
+  const section = {
     scrolled: 0,
-    closest() { return this; },
+    closest: (selector) => (selector === '.settings-pane' ? pane : null),
     scrollIntoView() { this.scrolled += 1; },
   };
+  const tab = { clicks: 0, click() { this.clicks += 1; } };
   const document = {
     body: {
       classList: {
@@ -82,8 +84,8 @@ function createHarness() {
     },
     querySelectorAll: (selector) => selector === '.source-cluster .lamp' ? lamps : [],
     querySelector: (selector) => {
-      if (selector === '.settings-tab[data-tab="adapters"]') return tab;
-      if (selector === '.settings-pane[data-pane="adapters"] [data-adapter="plex"]') return plexField;
+      if (selector === '.settings-tab[data-tab="sources"]') return tab;
+      if (selector === '[data-adapter-section="plex"]' || selector === '[data-adapter-section="url"]') return section;
       return null;
     },
   };
@@ -120,7 +122,7 @@ function createHarness() {
 
   const expire = () => { while (timers.length) timers.shift()(); };
 
-  return { lamps, emit, flashes, bodyClasses, tab, plexField, expire };
+  return { lamps, emit, flashes, bodyClasses, tab, section, expire };
 }
 
 const lamp = (h, id) => h.lamps.find((l) => l.getAttribute('data-source-id') === id);
@@ -220,7 +222,7 @@ test('a second press while the info is up opens that adapter in settings', () =>
   lamp(h, 'plex').click();
   assert.equal(h.bodyClasses.has('settings-open'), true);
   assert.equal(h.tab.clicks, 1);
-  assert.equal(h.plexField.scrolled, 1);
+  assert.equal(h.section.scrolled, 1);
   assert.equal(h.flashes.length, 1, 'the second press opens setup instead of re-flashing');
 });
 
@@ -248,4 +250,26 @@ test('an unconfigured AUX press flashes NOT CONFIGURED', () => {
   assert.equal(lamp(h, 'aux').classes.has('unavailable'), true);
   lamp(h, 'aux').click();
   assert.deepEqual(h.flashes[0], ['AUX', 'NOT CONFIGURED', 'PRESS AGAIN FOR SETUP']);
+});
+
+test('links, torrents and local files light the INPUT lamp', () => {
+  for (const source of ['url', 'torrent', 'localfiles', 'input']) {
+    const h = createHarness();
+    h.emit('transport', { source, adapterRef: '' });
+    assert.equal(lamp(h, 'input').classes.has('casting'), true, source);
+    h.emit('transport', { source: '', adapterRef: `${source}:abc` });
+    assert.equal(lamp(h, 'input').classes.has('casting'), true, `${source} ref`);
+    h.emit('transport', { source: '', adapterRef: '' });
+    assert.equal(lamp(h, 'input').classes.has('casting'), false);
+  }
+});
+
+test('the INPUT key says how to use it and opens the URL settings', () => {
+  const h = createHarness();
+  h.emit('source', { buttons: [{ label: 'INPUT', configured: true, casting: false }] });
+  lamp(h, 'input').click();
+  assert.deepEqual(h.flashes[0], ['INPUT', 'READY · PASTE A LINK OR PICK A FILE', 'PRESS AGAIN FOR SETUP']);
+  lamp(h, 'input').click();
+  assert.equal(h.tab.clicks, 1);
+  assert.equal(h.section.scrolled, 1);
 });

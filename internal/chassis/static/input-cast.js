@@ -100,18 +100,22 @@
     if (window.Chassis?.setupBlocked?.()) return;
     panel.dataset.castState = 'submitting';
     castBtn.disabled = true;
+    const settle = window.Chassis?.vfd?.pending?.(queuedFile ? queuedFile.name : undefined);
+    let failure = '';
     try {
       const res = await submit();
       if (!res.ok) {
-        setErrorChip(res.chip || 'CAST FAILED');
+        failure = res.chip || 'CAST FAILED';
       } else {
         input.value = '';
         queuedFile = null;
         fileInput.value = '';
       }
     } catch (_) {
-      setErrorChip('CAST FAILED');
+      failure = 'NETWORK ERROR';
     } finally {
+      if (failure) setErrorChip(failure);
+      settle?.(failure);
       panel.dataset.castState = 'idle';
       updateState();
     }
@@ -286,6 +290,11 @@
     const body = new URLSearchParams();
     body.set('lib', localFilesSelect.value || '');
     body.set('path', path);
+    const settle = window.Chassis?.vfd?.pending?.(path.split('/').pop());
+    const fail = (msg) => {
+      paintLocalFilesError(msg);
+      settle?.(msg.toUpperCase());
+    };
     try {
       const res = await fetch('/ui/localfiles/cast', {
         method: 'POST',
@@ -295,13 +304,14 @@
       });
       const payload = await res.json().catch(() => ({}));
       if (!payload.ok) {
-        paintLocalFilesError(payload.error || payload.chip || 'cast failed');
+        fail(payload.error || payload.chip || 'cast failed');
         return;
       }
+      settle?.();
       closeLocalFilesDrawer();
       clearLocalFilesError();
     } catch (_) {
-      paintLocalFilesError('network error');
+      fail('network error');
     }
   }
 

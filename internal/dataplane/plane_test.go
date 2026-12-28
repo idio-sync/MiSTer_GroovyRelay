@@ -1817,7 +1817,7 @@ func TestPlane_RunReportsProcessExitDuringPrebufferAsError(t *testing.T) {
 		if err == nil {
 			t.Fatal("Plane.Run() = nil, want startup error")
 		}
-		if !strings.Contains(err.Error(), "ffmpeg exited during prebuffer") {
+		if !errors.Is(err, ErrNoVideo) || !strings.Contains(err.Error(), "ffmpeg exited during prebuffer") {
 			t.Fatalf("Plane.Run() error = %v, want ffmpeg prebuffer exit", err)
 		}
 	case <-time.After(time.Second):
@@ -1879,7 +1879,7 @@ func TestPlane_RunReportsVideoEOFDuringPrebufferAsError(t *testing.T) {
 		if err == nil {
 			t.Fatal("Plane.Run() = nil, want startup error")
 		}
-		if !strings.Contains(err.Error(), "video pipe closed during prebuffer") {
+		if !errors.Is(err, ErrNoVideo) || !strings.Contains(err.Error(), "video pipe closed during prebuffer") {
 			t.Fatalf("Plane.Run() error = %v, want video prebuffer EOF", err)
 		}
 	case <-time.After(time.Second):

@@ -66,6 +66,7 @@ var templateFuncs = template.FuncMap{
 		return template.HTML("<!-- " + s + " -->")
 	},
 	"list":                    func(args ...string) []string { return args },
+	"fields":                  strings.Fields,
 	"options":                 optionsHelper,
 	"until":                   func(n int) []struct{} { return make([]struct{}, n) },
 	"volumeAngle":             volumeAngle,
@@ -598,20 +599,15 @@ func fieldHelper(args map[string]any) template.HTML {
 		middleHTML = fmt.Sprintf(`<!-- unknown field type %q -->`, html.EscapeString(typ))
 	}
 
-	// Number-with-unit wraps the input + scope badge in a .row-end span;
-	// other types put the scope badge as a direct row child. The RowEnd
-	// option (e.g. humanizeBytes output for byte-ceiling fields) renders the
-	// same .row-end wrapper; it takes precedence over Unit when both are set.
+	// A unit (or a RowEnd annotation such as humanizeBytes output, which wins
+	// when both are set) sits beside the control in .row-end. The scope tag is
+	// always a direct row child, so every tag lands in the same grid column.
 	scopeHTML := fmt.Sprintf(`<span class="scope %s">%s</span>`, html.EscapeString(scope), strings.ToUpper(scope))
-	switch {
-	case rowEnd != "":
-		middleHTML = fmt.Sprintf(`%s<span class="row-end"><span class="field-unit">%s</span>%s</span>`,
-			middleHTML, html.EscapeString(rowEnd), scopeHTML)
-		scopeHTML = "" // already inside row-end
-	case typ == "number" && unit != "":
-		middleHTML = fmt.Sprintf(`%s<span class="row-end"><span class="field-unit">%s</span>%s</span>`,
-			middleHTML, html.EscapeString(unit), scopeHTML)
-		scopeHTML = "" // already inside row-end
+	if rowEnd == "" && typ == "number" {
+		rowEnd = unit
+	}
+	if rowEnd != "" {
+		middleHTML += fmt.Sprintf(`<span class="row-end"><span class="field-unit">%s</span></span>`, html.EscapeString(rowEnd))
 	}
 
 	errHTML := ""

@@ -3996,3 +3996,85 @@ func TestManager_InterlaceFilterReachesPipelineForInterlacedModelines(t *testing
 		})
 	}
 }
+
+// A session whose plane dies has to leave a trace: without one the UI drops
+// from live back to STANDBY with nothing to say about why.
+func TestManager_StatusHomeViewReportsWhyThePlaneFailed(t *testing.T) {
+	at := time.Date(2026, 5, 21, 22, 47, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		runErr error
+		want   SessionFailure
+	}{
+		{
+			name: "MiSTer never acknowledged INIT",
+			runErr: fmt.Errorf("init handshake: %w", &groovynet.InitACKTimeoutError{
+				Timeout: 60 * time.Millisecond, Err: os.ErrDeadlineExceeded,
+			}),
+			want: SessionFailure{Reason: FailureMisterUnreachable, Title: "Alien", At: at},
+		},
+		{
+			name:   "source produced no video",
+			runErr: fmt.Errorf("ffmpeg exited during prebuffer: %w", dataplane.ErrNoVideo),
+			want:   SessionFailure{Reason: FailureSourceUnplayable, Title: "Alien", At: at},
+		},
+		{
+			name:   "anything else",
+			runErr: errors.New("switchres: boom"),
+			want:   SessionFailure{Reason: FailurePlayback, Title: "Alien", At: at},
+		},
+		{name: "natural end is not a failure", runErr: nil},
+		{name: "cancel is not a failure", runErr: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestManager(t)
+			m.now = func() time.Time { return at }
+			plane := &fakePlane{}
+			m.mu.Lock()
+			m.plane = plane
+			m.cancelFn = func() {}
+			m.active = &activeSession{req: SessionRequest{Title: "Alien"}}
+			m.mu.Unlock()
+
+			m.handlePlaneExit(plane, tc.runErr)
+
+			if got := m.StatusHomeView().LastFailure; got != tc.want {
+				t.Fatalf("LastFailure = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestManager_StartingASessionClearsTheLastFailure(t *testing.T) {
+	origProbe, origCrop, origNewPlane := probeInputFn, probeCropFn, newPlane
+	t.Cleanup(func() { probeInputFn, probeCropFn, newPlane = origProbe, origCrop, origNewPlane })
+	probeInputFn = func(context.Context, string, ffmpeg.ProbeInputSpec) (*ffmpeg.ProbeResult, error) {
+		return &ffmpeg.ProbeResult{Width: 640, Height: 480, FrameRate: 60, Duration: 120}, nil
+	}
+	probeCropFn = func(context.Context, string, ffmpeg.CropProbeSpec) (*ffmpeg.CropRect, error) { return nil, nil }
+	newPlane = func(dataplane.PlaneConfig) planeRunner { return &contextDonePlane{done: make(chan struct{})} }
+
+	m := newTestManager(t)
+	t.Cleanup(func() { _ = m.Stop() })
+	m.lastFailure = SessionFailure{Reason: FailurePlayback, Title: "Alien", At: time.Now()}
+
+	if err := m.StartSession(SessionRequest{StreamURL: "http://example.test/two.mp4", DirectPlay: true}); err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+	if got := m.StatusHomeView().LastFailure; got != (SessionFailure{}) {
+		t.Fatalf("LastFailure survived a new session: %+v", got)
+	}
+}
+
+// A newer cast that is refused before it plays must not let the older
+// failure come back as if it were the answer.
+func TestManager_RefusedSessionClearsTheLastFailure(t *testing.T) {
+	m := newTestManager(t) // no ffprobe: every start is refused
+	m.lastFailure = SessionFailure{Reason: FailurePlayback, Title: "Alien", At: time.Now()}
+	if err := m.StartSession(SessionRequest{StreamURL: "http://example.test/two.mp4", DirectPlay: true}); err == nil {
+		t.Fatal("StartSession succeeded, want a refusal")
+	}
+	if got := m.StatusHomeView().LastFailure; got != (SessionFailure{}) {
+		t.Fatalf("LastFailure survived a refused session: %+v", got)
+	}
+}

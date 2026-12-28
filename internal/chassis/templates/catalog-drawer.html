@@ -8,7 +8,8 @@
       <div class="catalog-provider-wrap">
         <button class="catalog-provider-tab{{if eq .ID $.ActiveProviderID}} active{{end}}"
                 type="button"
-                data-provider="{{.ID}}">
+                data-provider="{{.ID}}"
+                data-name="{{.DisplayName}}">
           <span class="ic {{.BadgeClass}}">{{.BadgeLabel}}</span>
           {{.DisplayName}}
           <span class="ch-count">{{.ChCount}}</span>

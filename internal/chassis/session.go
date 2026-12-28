@@ -75,6 +75,21 @@ func snapshotFromSession(cfg Config, sv SessionViewer, vv VisualizerViewer, volv
 	return snapshotFromStatusView(cfg, sv.StatusHomeView(), vv, volv, tv, aux, now)
 }
 
+// castFailureHold is how long the idle display keeps a failed cast's reason
+// up: long enough to look over from the source device and read it.
+const castFailureHold = 30 * time.Second
+
+func castFailureText(reason core.FailureReason) string {
+	switch reason {
+	case core.FailureMisterUnreachable:
+		return "MISTER NOT RESPONDING"
+	case core.FailureSourceUnplayable:
+		return "SOURCE COULD NOT BE PLAYED"
+	default:
+		return "PLAYBACK ERROR"
+	}
+}
+
 // snapshotFromStatusView is snapshotFromSession's worker variant for
 // callers that already hold a StatusHomeView (Server.buildSnapshot reads
 // the view once and reuses it for both transport data and meter
@@ -86,12 +101,19 @@ func snapshotFromStatusView(cfg Config, view core.StatusHomeView, vv VisualizerV
 		base.State = StateLive
 		base.VFD.State = string(StateLive)
 		base.VFD.Primary, base.VFD.Secondary, base.VFD.Tertiary = vfdTiersFromView(view)
+		base.VFD.Legends = vfdLegendsFromView(view)
 		// QueueCurrent / QueueTotal stay 0/0 (Phase 1 placeholder).
 		// SystemTime + Uptime are computed in idleSnapshot from `now` and
 		// cfg.StartedAt; they remain valid in live state.
 		base.Transport = buildTransportData(view, tv, context.Background())
 	default:
-		// idle/unknown keep idleSnapshot data
+		// idle/unknown keep idleSnapshot data, except that a cast that
+		// just died says so before the display returns to STANDBY.
+		if f := view.LastFailure; !f.At.IsZero() && now.Sub(f.At) < castFailureHold {
+			base.VFD.Primary = "CAST FAILED"
+			base.VFD.Secondary = castFailureText(f.Reason)
+			base.VFD.Tertiary = f.Title
+		}
 	}
 	// Apply the live volume read AFTER the live branch's
 	// base.Transport = buildTransportData(...) so a live overwrite cannot
@@ -248,6 +270,23 @@ func vfdTiersFromView(view core.StatusHomeView) (primary, secondary, tertiary st
 		primary = view.Title
 	}
 	return primary, view.Display.Secondary, view.Display.Tertiary
+}
+
+// vfdLegendText is lit while the display carries a message from the bridge
+// (STANDBY, CAST FAILED) rather than something that is playing.
+const vfdLegendText = "text"
+
+// vfdLegendsFromView lights TITLE for the headline row plus the legend for
+// each lower row that has text and a known kind.
+func vfdLegendsFromView(view core.StatusHomeView) string {
+	legends := "title"
+	if view.Display.Secondary != "" && view.Display.SecondaryTag != "" {
+		legends += " " + string(view.Display.SecondaryTag)
+	}
+	if view.Display.Tertiary != "" && view.Display.TertiaryTag != "" {
+		legends += " " + string(view.Display.TertiaryTag)
+	}
+	return legends
 }
 
 // formatPlaybackPosition renders the current position. Negative durations

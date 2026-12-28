@@ -97,7 +97,7 @@ func TestChassisCSS_PresetLivePulseHonorsReducedMotionCascade(t *testing.T) {
 		t.Fatalf("ReadFile(static/chassis.css): %v", err)
 	}
 	text := string(src)
-	baseRule := "body.receiver .preset.live::after"
+	baseRule := "body.receiver .preset.lit.live::after"
 	baseIdx := strings.Index(text, baseRule)
 	if baseIdx == -1 {
 		t.Fatalf("chassis.css missing %q", baseRule)
@@ -214,8 +214,8 @@ func TestChassisCSS_CatalogDrawerAlignsToSectionContentColumn(t *testing.T) {
 	drawerRule := cssRuleBlock(t, text, "body.receiver #catalog-drawer")
 	for _, want := range []string{
 		"display: grid;",
-		"grid-template-columns: 80px minmax(0, 1fr);",
-		"gap: 14px;",
+		"grid-template-columns: var(--strip-col) minmax(0, 1fr);",
+		"gap: var(--strip-gap);",
 	} {
 		if !strings.Contains(drawerRule, want) {
 			t.Fatalf("catalog drawer alignment rule missing %q: %s", want, drawerRule)
@@ -272,11 +272,11 @@ func TestChassisCSS_CatalogCardMetaTextStaysInsideTile(t *testing.T) {
 	}
 	modeRule := cssRuleBlock(t, text[lastModeIdx:], "body.receiver .ch-card .meta .mode")
 	for _, want := range []string{
-		"flex: 0 1 auto;",
-		"max-width: 50%;",
+		"flex: 0 0 auto;",
+		"max-width: 100%;",
 	} {
 		if !strings.Contains(modeRule, want) {
-			t.Fatalf("catalog card mode text must shrink before escaping, missing %q: %s", want, modeRule)
+			t.Fatalf("catalog card mode must print in full and let the id shorten, missing %q: %s", want, modeRule)
 		}
 	}
 }
@@ -414,36 +414,20 @@ func TestChassisCSS_Task24ResponsiveContainerContracts(t *testing.T) {
 			want:     []string{"display: none;"},
 		},
 		{
-			name:     "1180 source cluster becomes two balanced rows",
+			name:     "1180 hides the goniometer",
 			atRule:   "@container chassis (max-width: 1180px)",
-			selector: "body.receiver .vfd-source-row .source-cluster",
-			want: []string{
-				"grid-auto-flow: row;",
-				"grid-template-columns: repeat(3, minmax(0, 1fr));",
-				"grid-template-rows: 1fr 1fr;",
-			},
-		},
-		{
-			name:     "1180 seven sources go four across",
-			atRule:   "@container chassis (max-width: 1180px)",
-			selector: "body.receiver .vfd-source-row .source-cluster:has(> .lamp:nth-child(7))",
-			want:     []string{"grid-template-columns: repeat(4, minmax(0, 1fr));"},
-		},
-		{
-			name:     "900 hides the goniometer",
-			atRule:   "@container chassis (max-width: 900px)",
 			selector: "body.receiver .meter-screen--compact .gonio-wrap",
 			want:     []string{"display: none;"},
 		},
 		{
-			name:     "900 stacks vfd and source row",
-			atRule:   "@container chassis (max-width: 900px)",
+			name:     "1280 stacks vfd and source row before the clock has to go",
+			atRule:   "@container chassis (max-width: 1280px)",
 			selector: "body.receiver .vfd-source-row",
 			want:     []string{"grid-template-columns: 1fr;"},
 		},
 		{
-			name:     "900 returns the stacked source cluster to one row",
-			atRule:   "@container chassis (max-width: 900px)",
+			name:     "1280 stacked source cluster is one row",
+			atRule:   "@container chassis (max-width: 1280px)",
 			selector: "body.receiver .vfd-source-row .source-cluster",
 			want:     []string{"grid-auto-flow: column;", "grid-template-rows: 1fr;"},
 		},
@@ -517,7 +501,7 @@ func TestChassisCSS_Task24ResponsiveContainerContracts(t *testing.T) {
 			name:     "600 collapses transport controls",
 			atRule:   "@container chassis (max-width: 600px)",
 			selector: "body.receiver .transport-strip",
-			want:     []string{"grid-template-columns: 60px auto 1fr auto auto;"},
+			want:     []string{"grid-template-columns: minmax(0, 1fr) auto;"},
 		},
 		{
 			name:     "600 adjusts input panel",
@@ -699,20 +683,9 @@ func TestSourceClusterResponsiveSevenCapableLayout(t *testing.T) {
 		}
 	}
 
-	wideCompact := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 1180px)", "body.receiver .vfd-source-row .source-cluster")
-	for _, want := range []string{
-		"width: 100%;",
-		"grid-template-columns: repeat(3, minmax(0, 1fr));",
-		"grid-template-rows: 1fr 1fr;",
-	} {
-		if !strings.Contains(wideCompact, want) {
-			t.Fatalf("1180 source cluster layout missing %q: %s", want, wideCompact)
-		}
-	}
-
-	narrowRule := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 900px)", "body.receiver .vfd-source-row .source-cluster")
+	narrowRule := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 1280px)", "body.receiver .vfd-source-row .source-cluster")
 	if !strings.Contains(narrowRule, "grid-auto-flow: column;") {
-		t.Fatalf("900 source cluster must return to one row: %s", narrowRule)
+		t.Fatalf("stacked source cluster must be one row: %s", narrowRule)
 	}
 
 	narrowButtonRule := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 900px)", "body.receiver .vfd-source-row .source-cluster .hw-btn")
@@ -750,9 +723,16 @@ func TestChassisCSS_DenseResponsivePassContracts(t *testing.T) {
 		}
 	}
 
-	vfdSource1180 := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 1180px)", "body.receiver .vfd-source-row")
-	if !strings.Contains(vfdSource1180, "grid-template-columns: minmax(0, 1fr) minmax(270px, 34%);") {
-		t.Fatalf("1180 VFD/source row should reserve a bounded source column: %s", vfdSource1180)
+	// Beside the VFD the lamps used to run taller than the glass, leaving a
+	// black void under it, so below 1280px they always stack.
+	vfdSource1280 := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 1280px)", "body.receiver .vfd-source-row")
+	if !strings.Contains(vfdSource1280, "grid-template-columns: 1fr;") {
+		t.Fatalf("1280 VFD/source row should stack: %s", vfdSource1280)
+	}
+
+	transport860 := cssRuleBlockInAtRules(t, text, "@container chassis (min-width: 601px) and (max-width: 860px)", "body.receiver .seek-bar")
+	if !strings.Contains(transport860, "grid-column: 1 / -1;") {
+		t.Fatalf("860 seek bar should take its own row so the total time fits: %s", transport860)
 	}
 
 	meter760 := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 760px)", "body.receiver .meter-screen.meter-screen--compact .meter-row")
@@ -767,8 +747,8 @@ func TestChassisCSS_DenseResponsivePassContracts(t *testing.T) {
 
 	sourceLamp600 := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 600px)", "body.receiver .source-cluster .lamp")
 	for _, want := range []string{
-		"min-height: 64px;",
-		"grid-template-rows: 29px minmax(0, 1fr);",
+		"min-height: 70px;",
+		"grid-template-rows: 28px 13px 11px;",
 	} {
 		if !strings.Contains(sourceLamp600, want) {
 			t.Fatalf("phone source lamps should become compact indicators, missing %q: %s", want, sourceLamp600)
@@ -920,7 +900,7 @@ func TestSourceClusterLampsUsePassiveReceiverIndicatorVocabulary(t *testing.T) {
 		"border: 0;",
 		"box-shadow: none;",
 		"font-size: 9px;",
-		"opacity: 0.78;",
+		"color: var(--silk-dim);",
 	} {
 		if !strings.Contains(stateRule, want) {
 			t.Fatalf("source lamp state text should be printed on the faceplate, missing %q: %s", want, stateRule)
@@ -1487,16 +1467,16 @@ func TestChassisCSS_NarrowDeckKeepsLevelAndFoldsToneBehindKey(t *testing.T) {
 	if strings.Contains(text, ".audio-deck > .deck-sect:nth-child(n+5)") {
 		t.Fatal("narrow deck still hides sections by position, which takes the Level (volume/mute) section with it")
 	}
-	level := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 900px)", "body.receiver .audio-deck > .deck-level")
+	level := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 1000px)", "body.receiver .audio-deck > .deck-level")
 	if !strings.Contains(level, "order: -1;") {
 		t.Fatalf("narrow deck should lead with the Level section: %s", level)
 	}
-	folded := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 900px)",
+	folded := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 1000px)",
 		"body.receiver .audio-strip:not(.tone-open) .audio-deck > .deck-sect:not(.deck-level),\n  body.receiver .audio-strip:not(.tone-open) .audio-deck > .deck-div")
 	if !strings.Contains(folded, "display: none;") {
 		t.Fatalf("closed TONE key should fold the tone/EQ/memory sections: %s", folded)
 	}
-	toggle := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 900px)", "body.receiver .audio-deck .tone-toggle")
+	toggle := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 1000px)", "body.receiver .audio-deck .tone-toggle")
 	if !strings.Contains(toggle, "display: inline-flex;") {
 		t.Fatalf("TONE key should appear on the narrow deck: %s", toggle)
 	}
@@ -1744,5 +1724,68 @@ func TestChassisPhoneRemote_Wiring(t *testing.T) {
 		if !strings.Contains(level, want) {
 			t.Errorf("remote-view LEVEL row missing %q: %s", want, level)
 		}
+	}
+}
+
+// The deck is wider than a laptop at full size, and it scrolls sideways, so
+// the volume knob at its right end used to sit off screen. It must tighten,
+// then drop the memory section to a second row, before it folds.
+func TestChassisCSS_DeckFitsLaptopsWithoutHidingLevel(t *testing.T) {
+	t.Parallel()
+	src, err := chassisStaticFS.ReadFile("static/chassis.css")
+	if err != nil {
+		t.Fatalf("ReadFile(static/chassis.css): %v", err)
+	}
+	text := string(src)
+	tight := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 1420px)", "body.receiver .audio-deck .dsp-knob")
+	if !strings.Contains(tight, "width: 60px;") {
+		t.Errorf("deck should tighten below 1420px: %s", tight)
+	}
+	const mid = "@container chassis (min-width: 1001px) and (max-width: 1200px)"
+	if deck := cssRuleBlockInAtRules(t, text, mid, "body.receiver .audio-deck"); !strings.Contains(deck, "display: grid;") {
+		t.Errorf("deck should become two rows below 1200px: %s", deck)
+	}
+	if mem := cssRuleBlockInAtRules(t, text, mid, "body.receiver .audio-deck > #dsp-memory"); !strings.Contains(mem, "grid-column: 1 / -1;") {
+		t.Errorf("memory section should take the second row: %s", mem)
+	}
+}
+
+func TestSetupBanner_FinishKeyIsAFaceplateKey(t *testing.T) {
+	t.Parallel()
+	src, err := chassisStaticFS.ReadFile("static/chassis.css")
+	if err != nil {
+		t.Fatalf("ReadFile(static/chassis.css): %v", err)
+	}
+	text := string(src)
+	key := cssRuleBlock(t, text, "body.receiver.setup .setup-finish")
+	for _, want := range []string{"linear-gradient(180deg, #4a4a50", "border-radius: 2px;", "text-transform: uppercase;"} {
+		if !strings.Contains(key, want) {
+			t.Errorf("setup finish key missing %q: %s", want, key)
+		}
+	}
+	if !strings.Contains(text, "body.receiver .setup-finish:focus-visible") {
+		t.Error("setup finish key missing from the shared focus ring")
+	}
+	for _, glyph := range []string{"\u25cb", "\u25cf"} {
+		if strings.Contains(text, `content: "`+glyph) {
+			t.Errorf("setup steps should draw their lamps, not type %q", glyph)
+		}
+	}
+}
+
+// U+23FB is missing from the bundled and most system fonts, so the power key
+// showed a missing-character box.
+func TestStatusBarTemplate_PowerGlyphIsDrawn(t *testing.T) {
+	t.Parallel()
+	tmpl, err := chassisTemplatesFS.ReadFile("templates/status-bar.html")
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	s := string(tmpl)
+	if strings.Contains(s, "&#x23fb;") {
+		t.Error("power key still relies on a font glyph")
+	}
+	if !strings.Contains(s, `<svg class="trn-glyph power-glyph"`) {
+		t.Error("power key missing its drawn glyph")
 	}
 }

@@ -129,6 +129,7 @@
         if (inputID) {
           form.set('input_id', inputID);
         }
+        const settle = window.Chassis.vfd?.pending?.('AUX INPUT');
         fetch('/ui/aux/start', {
           method: 'POST',
           headers: {
@@ -138,14 +139,17 @@
         }).then((res) => {
           if (!res.ok) {
             console.warn('source: AUX start failed', res.status);
+            settle?.('AUX INPUT NOT AVAILABLE');
             return;
           }
+          settle?.();
           document.querySelectorAll('.source-cluster .lamp').forEach((lamp) => {
             lamp.classList.remove('casting');
           });
           btn.classList.add('casting');
         }).catch((err) => {
           console.warn('source: AUX start failed', err);
+          settle?.('NETWORK ERROR');
         });
       });
     });
@@ -286,6 +290,11 @@
       return;
     }
     row.setAttribute('aria-busy', 'true');
+    const settle = window.Chassis.vfd?.pending?.(row.querySelector('.title')?.textContent);
+    const fail = (chip) => {
+      showInputError(chip);
+      settle?.(chip);
+    };
     try {
       const body = new URLSearchParams();
       body.set('id', id);
@@ -299,12 +308,13 @@
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
-        showInputError(payload.chip || 'CAST FAILED');
+        fail(payload.chip || 'CAST FAILED');
         return;
       }
+      settle?.();
       flashHistoryRecast(row);
     } catch (_) {
-      showInputError('CAST FAILED');
+      fail('NETWORK ERROR');
     } finally {
       row.removeAttribute('aria-busy');
     }
