@@ -1,7 +1,9 @@
 # CI pipeline for MiSTer_GroovyRelay.
 #
-# test job:
-#   - Runs on every push to main/dev, every PR, and every tag push across
+# test-linux and test jobs:
+#   - The same steps (shared through a YAML anchor) on Linux, and on Windows
+#     and macOS. Linux is separate so the image can wait for it alone.
+#   - Run on every push to main/dev, every PR, and every tag push across
 #     Linux, Windows, and macOS.
 #   - Installs ffmpeg (required by integration tests — the sample-clip
 #     generator and live Plane scenarios both shell out).
@@ -15,6 +17,8 @@
 #     invoked outside a macOS release runner.
 #
 # build-image job:
+#   - Waits only for test-linux: the image is Linux-only, so a Windows or
+#     macOS failure, or GitHub having no runner free, must not hold it back.
 #   - Runs on any push (main, dev, v* tag). Skipped on pull_request
 #     because Docker Hub credentials are not exposed to fork PRs.
 #   - Uses the Docker Hub credentials configured as repo secrets:
@@ -41,13 +45,10 @@ on:
   pull_request:
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
+  test-linux:
+    name: test (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps: &test-steps
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
@@ -93,9 +94,17 @@ jobs:
       - name: Integration tests
         run: go test -tags=integration -v -timeout=5m ./tests/integration
 
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps: *test-steps
+
   build-image:
     runs-on: ${{ matrix.runner }}
-    needs: test
+    needs: test-linux
     if: github.event_name == 'push'
     strategy:
       fail-fast: true
