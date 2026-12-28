@@ -10,7 +10,6 @@ import (
 
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/dataplane"
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/fakemister"
-	"github.com/idio-sync/MiSTer_GroovyRelay/internal/ffmpeg"
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovy"
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovynet"
 )
@@ -20,11 +19,12 @@ import (
 // LZ4 header handling (8/9-byte headers arm a zero-size compressed blit) —
 // never sees a RAW or dup header, and every field decodes.
 //
-// The underruns come from skipping the startup prebuffer: with a 1 ms
-// prebuffer timeout the tick loop starts before ffmpeg has produced its
-// first frame.
+// The underruns come from a frame source that delays its first frame, with the
+// startup prebuffer cut to 1 ms so the field clock is already running. ffmpeg's
+// own startup can't be used for this: on Windows the clock only starts once
+// ffmpeg has connected its outputs, and its first frame often beats the first
+// tick.
 func TestPlane_LZ4UnderrunKeepsFieldsDecodable(t *testing.T) {
-	samplePath := ensureSampleMP4(t, "5s.mp4", 5)
 	t.Setenv("GROOVY_PREBUFFER_TIMEOUT_MS", "1")
 
 	l, err := fakemister.NewListener("127.0.0.1:0")
@@ -72,25 +72,14 @@ func TestPlane_LZ4UnderrunKeepsFieldsDecodable(t *testing.T) {
 	})
 
 	plane := dataplane.NewPlane(dataplane.PlaneConfig{
-		Sender: sender,
-		SpawnSpec: ffmpeg.PipelineSpec{
-			InputURL:        samplePath,
-			OutputWidth:     720,
-			OutputHeight:    480,
-			FieldOrder:      "tff",
-			AspectMode:      "letterbox",
-			AudioSampleRate: 48000,
-			AudioChannels:   2,
-			SourceProbe:     &ffmpeg.ProbeResult{Width: 1920, Height: 1080, FrameRate: 24.0, AudioRate: 48000},
-		},
+		Sender:        sender,
+		Frames:        &lateFrameSource{delay: 500 * time.Millisecond},
 		Modeline:      groovy.NTSC480i60,
 		FieldWidth:    720,
 		FieldHeight:   240,
 		BytesPerPixel: 3,
 		RGBMode:       groovy.RGBMode888,
 		Codec:         dataplane.CodecLZ4,
-		AudioRate:     48000,
-		AudioChans:    2,
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -154,5 +143,22 @@ drain:
 	if uint64(lastFrame) < uint64(decoded)+underruns-1 {
 		t.Fatalf("last frame %d < decoded %d + underruns %d - 1; held ticks did not advance frameNum",
 			lastFrame, decoded, underruns)
+	}
+}
+
+// lateFrameSource holds back its first frame, then serves a gradient that
+// shifts every frame.
+type lateFrameSource struct {
+	delay time.Duration
+	n     int
+}
+
+func (s *lateFrameSource) ReadFrame(dst []byte) {
+	if s.n == 0 {
+		time.Sleep(s.delay)
+	}
+	s.n++
+	for i := range dst {
+		dst[i] = byte(i/64 + s.n)
 	}
 }
