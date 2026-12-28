@@ -101,6 +101,11 @@ jobs:
       - name: Race tests
         if: runner.os != 'Windows'
         run: go test -race ./...
+      # A raw field is about half a megabyte in one burst. With the runner's
+      # default limit the GroovyPi tests skip the casts that send raw fields.
+      - name: Allow large UDP receive buffers
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w net.core.rmem_max=16777216
       - name: Integration tests
         run: go test -tags=integration -v -timeout=5m ./tests/integration
 

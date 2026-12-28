@@ -235,7 +235,7 @@ func (e *engine) fromOther(now time.Time, from netip.AddrPort, data []byte) {
 // chunk is often as short as a command, and a few dark pixels or small deltas
 // easily have the content of one; without loss nothing may depend on that. Only
 // when the finished field does not decode was the last chunk something else,
-// and then it may be a command.
+// and then it may be a command, with the doubts of commandAfterLoss.
 //
 // The price is paid after a loss. If the last chunk is lost and a command of
 // the same length follows, the command is taken for it:
@@ -256,7 +256,7 @@ func (e *engine) payload(now time.Time, data []byte) (consumed bool) {
 		if !e.reasm.Write(data) {
 			return true
 		}
-		if !e.finish(now) && n <= MaxCommandLen && e.credible(data) {
+		if !e.finish(now) && n <= MaxCommandLen && e.commandAfterLoss(data) {
 			return false
 		}
 		e.suspectClose(now, data)
@@ -445,24 +445,16 @@ func commandLength(data []byte) bool {
 }
 
 // commandAfterLoss reports whether data is a command, at a point after a loss
-// where the end of a payload is just as likely. INIT is never believed there:
-// a false one would end the picture for the rest of the cast, because no
-// SWITCHRES follows it, while a real one is repeated.
+// where the end of a payload is just as likely. It must have the content of a
+// command as well as its length, which is good evidence but no proof, see
+// payload. Single bytes never count, and neither does INIT: a false one would
+// end the picture for the rest of the cast, because no SWITCHRES follows it,
+// while a real one is repeated.
 func (e *engine) commandAfterLoss(data []byte) bool {
-	return data[0] != groovy.CmdInit && e.credible(data)
-}
-
-// credible reports whether data has the content of a command as well as its
-// length. That is good evidence but no proof, see payload. Single bytes never
-// count.
-func (e *engine) credible(data []byte) bool {
 	if len(data) < 2 || !commandLength(data) {
 		return false
 	}
 	switch data[0] {
-	case groovy.CmdInit:
-		return data[1] <= groovy.LZ4ModeDefault && data[2] <= groovy.AudioRate48000 &&
-			data[3] <= 2 && data[4] <= groovy.RGBMode565
 	case groovy.CmdSwitchres:
 		ml, err := ParseModeline(data)
 		return err == nil && 1 <= ml.PClock && ml.PClock <= 200 && ml.Interlace <= 2 &&
@@ -631,11 +623,11 @@ func (e *engine) blit(now time.Time, data []byte) {
 		// They are still acknowledged, as the core does (it answers the header
 		// and then skips the payload, "no modeline"), because senders wait for
 		// ACKs. The position is the neutral one frameClock gives without a
-		// display: the relay and upstream's sender only read bit 0, but they
-		// steer by the position, and any other would slow down or speed up a
-		// cast for no reason. Carrying on with the mode from before the INIT
-		// would be a guess that the core does not make either; a wrong one
-		// puts the display in the wrong mode.
+		// display: the relay never looks at bit 0, but it steers by the
+		// position, and any other would slow down or speed up a cast for no
+		// reason. Carrying on with the mode from before the INIT would be a
+		// guess that the core does not make either; a wrong one puts the
+		// display in the wrong mode.
 		st.VideoReady = false
 		if !e.noModeWarned {
 			e.noModeWarned = true

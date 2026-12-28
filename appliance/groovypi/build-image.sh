@@ -22,7 +22,7 @@ kernel_tar=$out/groovypi-kernel.tar.gz
 binary=$out/groovypi-receiver
 
 [ "$(uname -s)" = Linux ] || die "the image can only be built on Linux"
-need go git curl sha256sum xz tar losetup mountpoint udevadm e2fsck fsck.vfat fstrim
+need go curl sha256sum xz tar losetup mountpoint udevadm e2fsck fsck.vfat fstrim
 [ "$(id -u)" -eq 0 ] || need sudo
 mkdir -p "$work" "$out"
 work=$(cd "$work" && pwd)
@@ -30,8 +30,9 @@ img=$work/groovypi.img
 
 [ -f "$kernel_tar" ] || bash "$here/build-kernel.sh"
 
-say "Building the receiver"
-(cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags='-s -w' -o "$binary" ./cmd/groovypi-receiver)
+version=$(source_version "$repo")
+say "Building the receiver ($version)"
+(cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags="-s -w -X main.version=$version" -o "$binary" ./cmd/groovypi-receiver)
 check_arm64_binary "$binary"
 
 base=$work/$(basename "$OS_IMAGE_URL")
@@ -151,8 +152,11 @@ for f in kernel8.img kernel_2712.img initramfs8 initramfs_2712 cmdline.txt \
 done
 
 {
-	echo "GroovyPi built $(date -u +%Y-%m-%d) from $(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-	echo "Kernel $(cat "$kernel/RELEASE"), $KERNEL_COMMIT"
+	echo "GroovyPi $version, built $(date -u +%Y-%m-%d)"
+	echo "Kernel $(cat "$kernel/RELEASE"), GPL-2.0. Its source:"
+	echo "  $KERNEL_REPO commit $KERNEL_COMMIT"
+	echo "  with the patches in appliance/groovypi/patches of"
+	echo "  https://github.com/idio-sync/MiSTer_GroovyRelay commit $version"
 	echo "OS image $(basename "$OS_IMAGE_URL")"
 } | as_root tee "$mnt/etc/groovypi-release" >/dev/null
 

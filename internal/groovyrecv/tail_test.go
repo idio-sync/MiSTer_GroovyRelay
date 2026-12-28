@@ -214,6 +214,7 @@ func TestTail_RealInitAfterLostTail(t *testing.T) {
 	body := bytes.Repeat([]byte{9}, 1472+5)
 	for name, cut := range map[string][][]byte{
 		"lz4 field":   lz4Packets(1, 0, false, block),
+		"undecodable": lz4Packets(1, 0, false, make([]byte, 1472+5)),
 		"raw field":   rawField(1, 0, body),
 		"audio":       audioChunk(body),
 		"header lost": lz4Packets(1, 0, false, block)[1:],
@@ -284,5 +285,27 @@ func TestTail_RejectedByDecoder(t *testing.T) {
 		if len(r.fields) == 5 && !bytes.Equal(r.fields[2].BGR, c) {
 			t.Error("the other polarity's history was damaged")
 		}
+	}
+}
+
+// The end of a field and the header after it are lost, and what follows has the
+// lengths of the missing chunks. The decoder notices, but what looks like an
+// INIT there is still far more likely to be pixels: a real one is repeated.
+func TestTail_InitLookalikeRejectedByDecoder(t *testing.T) {
+	for name, tail := range map[string][]byte{"plausible": initPkt(1), "black": {groovy.CmdInit, 0, 0, 0, 0}} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.open(1, testMode480i)
+			r.send(lz4Field(1, 0, noise(1, testFieldBytes))...)
+			r.send(lz4Field(2, 1, noise(2, testFieldBytes))...)
+			r.send(groovy.BuildBlitHeader(groovy.BlitOpts{Frame: 3, Compressed: true, CompressedSize: uint32(1472 + len(tail))}))
+			r.send(make([]byte, 1472), tail) // not a valid block
+			r.send(lz4Field(5, 0, noise(5, testFieldBytes))...)
+			r.send(lz4Field(6, 1, noise(6, testFieldBytes))...)
+			wantList(t, "frames", r.frames(), 1, 2, 5, 6)
+			if len(r.starts) != 1 {
+				t.Error("pixels restarted the session")
+			}
+		})
 	}
 }

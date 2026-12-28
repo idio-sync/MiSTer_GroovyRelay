@@ -7,6 +7,9 @@ Our own changes to raspberrypi/linux, for the commit in `../versions.env`
 `0001` allows interlaced modes on the Pi 4's DPI output. The reasoning is in its
 commit message.
 
+The patches are licensed GPL-2.0-only, like the kernel file they change
+(`drivers/gpu/drm/vc4/vc4_dpi.c`).
+
 ## Why there is no pixel clock patch
 
 The design expected a second patch, to `drivers/clk/bcm/clk-bcm2835.c`. The

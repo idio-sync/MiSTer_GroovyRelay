@@ -36,7 +36,7 @@ jobs:
         working-directory: appliance/groovypi
         run: |
           mkdir -p out/dev/groovypi
-          cp -r boot rootfs lib.sh install-dev.sh README.md out/groovypi-kernel.tar.gz out/groovypi-receiver out/dev/groovypi/
+          cp -r boot rootfs patches versions.env lib.sh install-dev.sh README.md out/groovypi-kernel.tar.gz out/groovypi-receiver out/dev/groovypi/
           tar -C out/dev -czf out/groovypi-dev.tar.gz groovypi
       - uses: actions/upload-artifact@v4
         with:

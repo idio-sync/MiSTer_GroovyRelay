@@ -21,10 +21,7 @@ RestartSec=1
 # Ahead of everything else on the Pi. Not SCHED_FIFO/RR for the whole process:
 # the Go runtime has threads that can run for a long time, and at real-time
 # priority they could starve the kernel threads that deliver network packets.
-# The limits let the receiver raise a single thread itself if it needs to.
 Nice=-20
-LimitRTPRIO=50
-LimitMEMLOCK=infinity
 OOMScoreAdjust=-900
 
 [Install]

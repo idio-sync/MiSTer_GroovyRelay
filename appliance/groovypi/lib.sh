@@ -26,6 +26,19 @@ as_root() {
 	if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
 }
 
+# source_version prints the short commit of the source being built, with -dirty if
+# it has changes, or "unknown" without git or outside a checkout. Looking for
+# .git first stops git from answering for a repository further up.
+source_version() { # REPO
+	local commit changes
+	if [ -e "$1/.git" ] && commit=$(git -C "$1" rev-parse --short HEAD 2>/dev/null) &&
+		changes=$(git -C "$1" status --porcelain 2>/dev/null); then
+		echo "$commit${changes:+-dirty}"
+	else
+		echo unknown
+	fi
+}
+
 check_target() { # ROOT BOOT
 	[ $# -eq 2 ] && [ -n "$1" ] && [ -n "$2" ] || die "check_target: need a root and a boot directory"
 	[ -f "$1/etc/rpi-issue" ] || die "$1 is not a Raspberry Pi OS root filesystem"

@@ -40,16 +40,22 @@ The image is built by GitHub, because building it needs Linux.
 3. Choose the card and write it. If Imager offers to customise the settings
    (user name, Wi-Fi and so on), say **no**. GroovyPi does not use them.
 
-## 3. Change the settings (optional)
+## 3. Prepare the card
 
 Take the card out and put it back in. A drive named **bootfs** appears. If
 Windows also offers to format another drive, press **Cancel**.
 
-Open `groovypi.toml` on that drive with Notepad. Each setting is explained in
-the file. The defaults are fine to start with. Eject the drive when you are done.
+If you want to change settings, open `groovypi.toml` on that drive with Notepad.
+Each one is explained in the file. The defaults are fine to start with.
 
 For a USB sound adapter, set `audio_device` to its card name. The log lists the
 names it found if the one you set does not exist.
+
+**Before the very first start**, also create an empty file named `savelogs` on
+that drive (right-click, New, Text Document; `savelogs.txt` is fine). The Pi then
+saves a log there, which shows what went wrong if the start fails.
+
+Eject the drive when you are done.
 
 ## 4. Wire up and start
 
@@ -59,13 +65,26 @@ names it found if the one you set does not exist.
 3. A bouncing logo should appear, usually in under a minute. The screen stays
    without a signal until then.
 
-To turn it off, pull the power. The card is not written to in normal use.
+To turn it off, pull the power. Without a `savelogs` file, the card is not
+written to in normal use.
+
+After the first start, check these too:
+
+- Leave the Pi on for **at least 3 minutes**, pull the power, and open
+  `groovypi-log.txt` on the **bootfs** drive in your PC. Search for
+  `output mode`: that line should also say `mode=480i`. If the log says
+  `480i is not available`, the kernel patch did not take effect. Report it.
+- Start it once with no network cable. The logo should still appear.
+
+If all is well, delete the `savelogs` file.
 
 ## 5. Check the picture first
 
 1. Put the card in your PC and create an empty file named `fieldtest` on the
-   **bootfs** drive (right-click, New, Text Document; `fieldtest.txt` is fine).
-2. Start the Pi. It shows a test pattern instead of waiting for video.
+   **bootfs** drive (`fieldtest.txt` is fine).
+2. Start the Pi. It shows a test pattern instead of waiting for video. If it says
+   that 480i needs the GroovyPi kernel, [save the log](#get-the-logs-without-logging-in)
+   and report it.
 3. Wait a few seconds after the pattern appears, then look for:
    - **A steady green block that says OK.** The picture is shown in two halves
      that take turns. A red block that says LATE means the Pi is running late, or
@@ -97,8 +116,14 @@ For now, each screen needs its own copy of the relay.
 3. If both copies run on the same machine, give the second one its own
    `http_port` and `source_port`, and turn off or change the ports of any
    adapters that listen on a fixed port, such as AirPlay.
-4. Open the second relay's web page and cast something. Try 240p first, then
-   480i.
+4. Try 240p first: in the second `config.toml`, under `[bridge.video]`, set
+   `modeline = "NTSC_240p"`, and restart that relay. Then open its web page and
+   cast something.
+5. When that works, set `modeline = "NTSC_480i"` (the default), restart the relay
+   again, and cast.
+
+The relay's **Load core** and **Launch core** buttons cannot work on a Pi. It has
+no cores and is always ready, so ignore them.
 
 If `groovypi.local` does not work, use the address. Names ending in `.local` do
 not resolve inside many Docker containers.
@@ -109,9 +134,10 @@ not resolve inside many Docker containers.
 |---|---|
 | No signal, and the green light on the Pi blinks a repeating pattern | The card did not boot. Flash it again. |
 | No signal, green light flickers normally | Check the adapter and cable, then get the logs. |
-| No signal, and no `groovypi-log.txt` three minutes after starting with a `savelogs` file | The new kernel did not start, or could not open the card. Try a [development card](#for-developers): it keeps the normal kernel, so you can go back to it. |
+| No signal, and no `groovypi-log.txt` after 5 minutes with a `savelogs` file | The new kernel did not start, or could not open the card. Try a [development card](#for-developers): it keeps the normal kernel, so you can go back to it. |
 | Logo appears, but casting does nothing | Check the address in the second relay, and that both are on the same network. |
 | Motion looks jagged in 480i | Run the [picture check](#5-check-the-picture-first). If its slanted lines are jagged too, set `swap_fields = true`. |
+| The picture check is fine, but 480i casts look jagged | Get the logs while casting and report it. The relay's field order setting (`tff`/`bff`) should make no difference: the Pi puts each half of the picture on its own lines either way. |
 | Red or flickering block in the picture check | Leave `swap_fields` alone. Get the logs and report it. |
 | No sound | Check the plug is in the headphone jack, and `audio_device`. |
 
@@ -119,11 +145,14 @@ not resolve inside many Docker containers.
 
 1. Create an empty file named `savelogs` on the **bootfs** drive
    (`savelogs.txt` is fine).
-2. Start the Pi, make the problem happen, and wait. Two minutes after starting,
-   and every five minutes after that, it saves `groovypi-log.txt` to that drive.
-3. Wait at least 10 seconds after a save is due before pulling the power, then
-   read the card in your PC. The log contains your Pi's network addresses.
-4. Delete the `savelogs` file afterwards, so the card is no longer written to.
+2. Start the Pi and make the problem happen. It saves `groovypi-log.txt` to that
+   drive 2 minutes after starting, and about every 5 minutes after that.
+3. Pull the power no earlier than **3 minutes after starting**. If the problem
+   came later than the first save, wait **6 minutes after the problem**.
+4. Read the card in your PC. The log contains your Pi's network addresses. If
+   there is no log, try again and wait 5 minutes. If there is still none, the new
+   kernel did not start, or could not open the card.
+5. Delete the `savelogs` file afterwards, so the card is no longer written to.
 
 ### Log in with SSH
 
@@ -147,8 +176,13 @@ cat /sys/kernel/debug/clk/dpi/clk_rate # actual pixel clock
 
 ## For developers
 
-Everything the image is built from is pinned in `versions.env`. Kernel changes
-are in [patches](patches/README.md).
+Everything the image is built from is pinned in `versions.env`.
+
+**Kernel source:** the image and the development kit contain a modified Linux
+kernel, licensed GPL-2.0. Its source is <https://github.com/raspberrypi/linux> at
+the commit named `KERNEL_COMMIT` in `versions.env`, plus our changes in
+[patches](patches/README.md). `build-kernel.sh` downloads, patches and builds
+exactly that. `/etc/groovypi-release` on the card names both commits.
 
 | File | Purpose |
 |---|---|
@@ -179,6 +213,11 @@ sudo bash install-dev.sh groovypi-kernel.tar.gz groovypi-receiver
 ```
 
 `sudo bash install-dev.sh --uninstall` goes back to the normal kernel.
+
+The `savelogs` file and the `hostname` and `ssh` settings only work on the
+finished image. On a development card, use its own login and hostname, and
+`journalctl -b -u groovypi-receiver` for the log. Its first lines name the
+version, on both kinds of card.
 
 If you cannot reach the Pi after the restart, put the card in a PC. On the
 **bootfs** drive, delete `config.txt`, make a copy of

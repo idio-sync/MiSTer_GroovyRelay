@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -11,14 +12,21 @@ import (
 )
 
 // RunFieldTest shows the field-order test pattern until ctx ends, which returns
-// nil, or the display fails. It closes r.
+// nil, or the display fails. If the kernel refuses 480i it says so on screen
+// instead. It closes r.
 func RunFieldTest(ctx context.Context, r render.Renderer, p render.Preset, swapFields bool) (err error) {
 	defer func() {
 		if closeErr := r.Close(); closeErr != nil {
 			slog.Warn("closing the display", "err", closeErr)
 		}
 	}()
-	if err := r.SetMode(p); err != nil {
+	err = r.SetMode(p)
+	if errors.Is(err, render.ErrNeedsPatchedKernel) && p != render.Preset240p {
+		// Failing would only make systemd start the test over and over.
+		slog.Error("480i is not available; showing a message in 240p instead of the field test", "err", err)
+		return showRefusal(ctx, r, refusal(p, err))
+	}
+	if err != nil {
 		return fmt.Errorf("start the display: %w", err)
 	}
 	slog.Info("showing the field test", "mode", p.Name, "swap_fields", swapFields)
@@ -45,6 +53,27 @@ func RunFieldTest(ctx context.Context, r render.Renderer, p render.Preset, swapF
 			lastLog = time.Now()
 			slog.Info("field test", "refreshes", at.Seq, "refreshes_skipped", skipped)
 		}
+		if err := r.WaitRefresh(ctx); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("wait for the display: %w", err)
+		}
+	}
+}
+
+// showRefusal shows a message in 240p until ctx ends or the display fails.
+func showRefusal(ctx context.Context, r render.Renderer, detail string) error {
+	p := render.Preset240p
+	if err := r.SetMode(p); err != nil {
+		return fmt.Errorf("start the display: %w", err)
+	}
+	frame := make([]byte, rowBytes*p.Height())
+	idle.DrawUnsupported(frame, render.Width, p.Height(), detail)
+	if err := r.PresentFrame(frame); err != nil {
+		return fmt.Errorf("show a message: %w", err)
+	}
+	for {
 		if err := r.WaitRefresh(ctx); err != nil {
 			if ctx.Err() != nil {
 				return nil

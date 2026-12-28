@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,5 +171,88 @@ func TestFieldTest_OnFake(t *testing.T) {
 	fake.OnSetMode(func(render.Preset) error { return broken })
 	if err := RunFieldTest(context.Background(), fake, render.Preset480i, false); !errors.Is(err, broken) {
 		t.Errorf("returned %v", err)
+	}
+}
+
+// Where the kernel refuses 480i, the test says so on screen instead of failing,
+// which would restart it every second in front of a black screen.
+func TestFieldTest_StockKernelShowsMessage(t *testing.T) {
+	var logged bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(old)
+
+	refuse := func(p render.Preset) error {
+		if p == render.Preset480i {
+			return render.ErrNeedsPatchedKernel
+		}
+		return nil
+	}
+	fake := render.NewFake(time.Now)
+	fake.OnSetMode(refuse)
+	shown := make(chan []byte, 100)
+	fake.OnPresent(func(render.Presentation) {
+		select {
+		case shown <- bytes.Clone(fake.Picture()):
+		default:
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- RunFieldTest(ctx, fake, render.Preset480i, true) }()
+
+	want := make([]byte, rowBytes*render.Preset240p.Height())
+	idle.DrawUnsupported(want, render.Width, render.Preset240p.Height(), refusal(render.Preset480i, render.ErrNeedsPatchedKernel))
+	select {
+	case pic := <-shown:
+		if !bytes.Equal(pic, want) {
+			t.Error("the screen does not show the message")
+		}
+	case err := <-done:
+		t.Fatalf("stopped: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing on screen")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("did not stay: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if fake.Modes()[0] != render.Preset240p {
+		t.Error("not in 240p")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	if n := strings.Count(logged.String(), "480i is not available"); n != 1 {
+		t.Errorf("logged %d times: %s", n, logged.String())
+	}
+
+	// A display that refuses 240p as well, or goes away, is still an error.
+	broken := errors.New("broken")
+	fake = render.NewFake(time.Now)
+	fake.OnSetMode(func(p render.Preset) error {
+		if err := refuse(p); err != nil {
+			return err
+		}
+		return broken
+	})
+	if err := RunFieldTest(context.Background(), fake, render.Preset480i, false); !errors.Is(err, broken) {
+		t.Errorf("returned %v", err)
+	}
+	fake = render.NewFake(time.Now)
+	fake.OnSetMode(refuse)
+	go func() { done <- RunFieldTest(context.Background(), fake, render.Preset480i, false) }()
+	time.Sleep(50 * time.Millisecond)
+	fake.Close()
+	select {
+	case err := <-done:
+		if !errors.Is(err, render.ErrClosed) {
+			t.Errorf("returned %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("still running without a display")
 	}
 }
