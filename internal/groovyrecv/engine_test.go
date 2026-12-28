@@ -124,10 +124,11 @@ func rawField(frame uint32, field uint8, bgr []byte) [][]byte {
 	return append([][]byte{groovy.BuildBlitHeader(groovy.BlitOpts{Frame: frame, Field: field})}, chunks(bgr)...)
 }
 
+var testCompressor lz4.Compressor // 136 KB, so shared
+
 func lz4Block(bgr []byte) []byte {
 	dst := make([]byte, lz4.CompressBlockBound(len(bgr)))
-	var c lz4.Compressor
-	return dst[:groovy.LZ4CompressBlockInto(&c, dst, bgr)]
+	return dst[:groovy.LZ4CompressBlockInto(&testCompressor, dst, bgr)]
 }
 
 func lz4Field(frame uint32, field uint8, bgr []byte) [][]byte {
@@ -613,4 +614,28 @@ func TestEmptyDatagram(t *testing.T) {
 	r.send([]byte{})
 	r.open(0, testMode480i)
 	r.send([]byte{})
+}
+
+// A session without a usable SWITCHRES must not look healthy to the sender,
+// but must not steer it either.
+func TestBlit_NoModeIsNotReady(t *testing.T) {
+	r := newRig(t)
+	r.open(1, testMode480i)
+	r.send(lz4Field(1, 0, noise(1, testFieldBytes))...)
+	r.status.Seq, r.status.Line = 1234, 100
+	r.send(initPkt(1))
+	r.replies, r.fields = nil, nil
+	r.send(lz4Field(2, 1, noise(2, testFieldBytes))...)
+	a := r.replies[0].ack(t)
+	if a.VRAMReady() || a.FrameEcho != 2 || a.FPGAFrame != 1 || a.FPGAVCount != 0 {
+		t.Errorf("ack without a mode = %+v", a)
+	}
+	if !r.e.noModeWarned || len(r.fields) != 0 {
+		t.Errorf("warned %v, %d fields", r.e.noModeWarned, len(r.fields))
+	}
+	r.send(groovy.BuildSwitchres(testMode480i))
+	r.send(lz4Field(3, 0, noise(3, testFieldBytes))...)
+	if a := r.replies[1].ack(t); !a.VRAMReady() || len(r.fields) != 1 {
+		t.Errorf("after SWITCHRES: ack %+v, %d fields", a, len(r.fields))
+	}
 }

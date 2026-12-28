@@ -3,7 +3,6 @@ package groovyrecv
 import (
 	"encoding/binary"
 	"log/slog"
-	"math"
 	"net/netip"
 	"time"
 
@@ -23,8 +22,11 @@ type Session struct {
 // Field is one complete field.
 type Field struct {
 	Frame uint32
-	Field uint8  // 0 or 1; 0 when progressive
-	BGR   []byte // full decoded field at the sender's size; valid only during the call
+	Field uint8 // 0 or 1; 0 when progressive
+	// BGR is the full decoded field at the sender's size. It is valid only
+	// during the call and must not be modified: it is the buffer the next delta
+	// of this polarity is applied to, so a change would stay on screen.
+	BGR []byte
 }
 
 // Handler is what the engine drives. Callbacks run on the receive goroutine
@@ -58,8 +60,10 @@ const (
 	// maxFrameStep is how far a header's frame number may be from the last one
 	// for it to count as the next header when that is in doubt.
 	maxFrameStep = 600
-	// closeGrace is how long an ambiguous CLOSE waits for contradiction.
-	closeGrace = 250 * time.Millisecond
+	// closeGrace is how long an ambiguous CLOSE waits for contradiction. A
+	// relay that is still there is never silent for longer than 2.5 s: its
+	// keepalive polls every 0.5 s for 2 s of silence.
+	closeGrace = 3 * time.Second
 
 	lossLogInterval = 5 * time.Second
 )
@@ -113,6 +117,8 @@ type session struct {
 	// stray is set while full-size datagrams arrive that belong to no known
 	// payload: a header was lost, and the end of its payload is still to come.
 	stray bool
+
+	noModeWarned bool
 
 	haveFrame bool
 	lastFrame uint32
@@ -191,20 +197,35 @@ func (e *engine) fromOther(now time.Time, from netip.AddrPort, data []byte) {
 // process_packet checks only datagrams under 1472 bytes. That is not enough
 // here: it would fill the gap at the end of a payload with a chunk of the next.)
 //
-// What remains is a datagram of the right length that is not the chunk it
-// looks like. If the last chunk was lost and is as long as the header that
-// follows, credible tells them apart by content. If a run of losses takes the
-// end of a payload and the next header, and the chunks after it have exactly
-// the missing lengths, nothing on the wire shows it; LZ4 then almost always
-// fails to decode, an uncompressed field is shown with a wrong end.
+// A datagram of the right length is payload, whatever it looks like. The last
+// chunk is often as short as a command, and a few dark pixels or small deltas
+// easily have the content of one; without loss nothing may depend on that. Only
+// when the finished field does not decode was the last chunk something else,
+// and then it may be a command.
+//
+// The price is paid after a loss. If the last chunk is lost and a command of
+// the same length follows, the command is taken for it:
+//   - Always for uncompressed fields and audio, where nothing can be checked,
+//     and mostly for LZ4, whose blocks end in at least 5 plain bytes.
+//   - INIT is repeated by the relay, up to 3 times 60 ms apart. CLOSE takes
+//     effect a little later, see suspectClose. After any other header its
+//     payload passes as strays and the next header puts things right.
+//   - The field is shown with a few wrong pixels at its end.
+//
+// Likewise, if a run of losses takes the end of a payload and the next header,
+// and the chunks after it have exactly the missing lengths, nothing on the wire
+// shows it. LZ4 then almost always fails to decode; an uncompressed field is
+// shown with a wrong end.
 func (e *engine) payload(now time.Time, data []byte) (consumed bool) {
 	n := len(data)
-	credible := n <= MaxCommandLen && e.credible(data)
-	if n == min(groovy.MaxDatagram, e.reasm.Remaining()) && !credible {
-		if e.reasm.Write(data) {
-			e.finish(now)
-			e.suspectClose(now, data)
+	if n == min(groovy.MaxDatagram, e.reasm.Remaining()) {
+		if !e.reasm.Write(data) {
+			return true
 		}
+		if !e.finish(now) && n <= MaxCommandLen && e.credible(data) {
+			return false
+		}
+		e.suspectClose(now, data)
 		return true
 	}
 
@@ -215,38 +236,40 @@ func (e *engine) payload(now time.Time, data []byte) (consumed bool) {
 		// Either this payload's own end, or the middle of a later one.
 		e.stray = n == groovy.MaxDatagram
 		return true
-	case n == tail && !credible:
+	case n == tail && !e.commandAfterLoss(data):
 		e.suspectClose(now, data)
 		return true
 	}
 	return false
 }
 
-// finish delivers a complete payload.
-func (e *engine) finish(now time.Time) {
+// finish delivers a complete payload. It returns false if it was a field that
+// does not decode. The field is then lost, and its polarity's history with it,
+// because the sender's has moved on; the other polarity is not affected.
+func (e *engine) finish(now time.Time) bool {
 	kind := e.kind
 	e.kind = payloadNone
 	if e.unused {
-		return
+		return true
 	}
 	data := e.reasm.Bytes()
 	if kind == payloadAudio {
 		e.h.Audio(data)
-		return
+		return true
 	}
 	if e.cfg.Compressed {
 		var err error
 		if data, err = e.dec.DecodeLZ4(e.hdr, data, e.mode.fieldBytes); err != nil {
-			// The length was right, so chunks of another field got in.
 			slog.Debug("groovyrecv: field does not decode", "err", err, "frame", e.hdr.Frame)
 			e.lostField(now, e.hdr.Field)
-			return
+			return false
 		}
 	}
 	if !e.hdr.Delta {
 		e.resync.full(e.hdr.Field)
 	}
 	e.deliver(data)
+	return true
 }
 
 func (e *engine) deliver(data []byte) {
@@ -320,7 +343,7 @@ func (e *engine) command(now time.Time, data []byte) {
 		// The end of that payload may be short enough to pass for a command,
 		// and one byte of pixels must not close the session.
 		e.stray = false
-		if !e.credible(data) {
+		if !e.commandAfterLoss(data) {
 			e.suspectClose(now, data)
 			return
 		}
@@ -385,9 +408,17 @@ func commandLength(data []byte) bool {
 	return false
 }
 
-// credible reports whether data is a command beyond reasonable doubt, for the
-// places where it might as well be a few bytes of payload. Single bytes never
-// are.
+// commandAfterLoss reports whether data is a command, at a point after a loss
+// where the end of a payload is just as likely. INIT is never believed there:
+// a false one would end the picture for the rest of the cast, because no
+// SWITCHRES follows it, while a real one is repeated.
+func (e *engine) commandAfterLoss(data []byte) bool {
+	return data[0] != groovy.CmdInit && e.credible(data)
+}
+
+// credible reports whether data has the content of a command as well as its
+// length. That is good evidence but no proof, see payload. Single bytes never
+// count.
 func (e *engine) credible(data []byte) bool {
 	if len(data) < 2 || !commandLength(data) {
 		return false
@@ -398,7 +429,7 @@ func (e *engine) credible(data []byte) bool {
 			data[3] <= 2 && data[4] <= groovy.RGBMode565
 	case groovy.CmdSwitchres:
 		ml, err := ParseModeline(data)
-		return err == nil && ml.PClock > 0 && !math.IsInf(ml.PClock, 0) && ml.Interlace <= 2 &&
+		return err == nil && 1 <= ml.PClock && ml.PClock <= 200 && ml.Interlace <= 2 &&
 			0 < ml.HActive && ml.HActive <= ml.HBegin && ml.HBegin <= ml.HEnd && ml.HEnd <= ml.HTotal &&
 			0 < ml.VActive && ml.VActive <= ml.VBegin && ml.VBegin <= ml.VEnd && ml.VEnd <= ml.VTotal
 	case groovy.CmdAudio:
@@ -503,7 +534,7 @@ func (e *engine) switchres(data []byte) {
 	if size := m.rowBytes * lines; size <= maxFieldBytes {
 		m.fieldBytes = size
 	}
-	e.mode = m
+	e.mode, e.noModeWarned = m, false
 	e.clock = newFrameClock(ml.Interlaced(), ml.VTotal)
 	e.haveFrame = false
 	e.dec.Reset()
@@ -541,6 +572,26 @@ func (e *engine) blit(now time.Time, data []byte) {
 	// The ACK goes out on the header, as on the core: waiting for the payload
 	// would add a delay that varies with its size, and the sender steers by it.
 	st := e.h.Status()
+	if e.mode.fieldBytes == 0 {
+		// Fields without a usable SWITCHRES since INIT: it was lost (nobody
+		// repeats it), or this INIT was not one. None of them can be shown, so
+		// do not claim to be ready, and say so in the log, once.
+		//
+		// They are still acknowledged, as the core does (it answers the header
+		// and then skips the payload, "no modeline"), because senders wait for
+		// ACKs. The position is the neutral one frameClock gives without a
+		// display: the relay and upstream's sender only read bit 0, but they
+		// steer by the position, and any other would slow down or speed up a
+		// cast for no reason. Carrying on with the mode from before the INIT
+		// would be a guess that the core does not make either; a wrong one
+		// puts the display in the wrong mode.
+		st.VideoReady = false
+		if !e.noModeWarned {
+			e.noModeWarned = true
+			slog.Warn("groovyrecv: fields arrive but no usable video mode was received; nothing is shown until the sender starts again",
+				"sender", e.cfg.Sender.String(), "frame", hdr.Frame)
+		}
+	}
 	fpgaFrame, fpgaVCount := e.clock.observe(hdr.Frame, hdr.VSync, st)
 	if e.resync.withhold(now) {
 		e.st.withheld++

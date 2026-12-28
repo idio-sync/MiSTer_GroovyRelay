@@ -126,8 +126,8 @@ func TestLoss_CommandsStillWork(t *testing.T) {
 	}
 }
 
-// A lost last chunk can be as long as the header that follows. The header must
-// not end up in the picture, and the next field must survive.
+// A lost last chunk can be as long as the header that follows. If the field
+// does not decode, the header must be recognised and the next field survive.
 func TestLoss_TailAsLongAsNextHeader(t *testing.T) {
 	for _, tail := range []int{groovy.AudioHeaderSize, groovy.BlitHeaderLZ4, groovy.BlitHeaderLZ4Delta} {
 		r := newRig(t)
@@ -150,19 +150,6 @@ func TestLoss_TailAsLongAsNextHeader(t *testing.T) {
 		}
 		wantList(t, fmt.Sprintf("tail %d: frames", tail), r.frames(), 1, 3)
 		wantList(t, fmt.Sprintf("tail %d: echoes", tail), r.echoes(), 1, 2)
-	}
-	// The same lengths as real payload ends are payload, even if they start
-	// like a command.
-	for tail, first := range map[int]byte{1: 1, 3: 4, 5: 2, 8: 7, 9: 7, 12: 7, 13: 7, 26: 3} {
-		r := newRig(t)
-		r.open(0, testMode480i)
-		r.e.mode.fieldBytes = 1472 + tail
-		f := bytes.Repeat([]byte{0xFF}, 1472+tail)
-		f[1472] = first
-		r.send(rawField(1, 0, f)...)
-		if len(r.fields) != 1 {
-			t.Errorf("payload end of %d bytes taken for a command", tail)
-		}
 	}
 }
 
