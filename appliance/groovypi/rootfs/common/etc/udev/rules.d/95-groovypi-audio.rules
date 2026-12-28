@@ -1,0 +1,3 @@
+# The root filesystem is read-only, so no saved mixer state exists. Set the
+# headphone jack to full scale at every boot, after 90-alsa-restore.rules.
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC[0-9]*", RUN+="/usr/bin/amixer -q -c Headphones sset PCM 0dB unmute"

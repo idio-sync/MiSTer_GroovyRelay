@@ -1,0 +1,41 @@
+#!/bin/sh
+# Writes groovypi-log.txt to the boot partition, where any computer can read
+# it. Started by groovypi-savelogs.timer while a file named savelogs exists.
+set -u
+
+boot=/boot/firmware
+tmp=$(mktemp /tmp/groovypi-log.XXXXXX) || exit 1
+
+section() { printf '\n===== %s\n' "$1"; }
+
+{
+	date
+	uptime
+	cat /etc/groovypi-release
+	uname -a
+	section "command line"; cat /proc/cmdline
+	section "settings"; cat "$boot/groovypi.toml"
+	section "network"; ip addr
+	section "display"
+	ls -l /dev/dri /dev/groovypi_display
+	echo "DPI pixel clock: $(cat /sys/kernel/debug/clk/dpi/clk_rate)"
+	cat /sys/kernel/debug/dri/*/state
+	section "sound"; cat /proc/asound/cards
+	section "failed units"; systemctl --failed --no-pager
+	section "journal"; journalctl -b --no-pager -o short-precise | tail -c 8000000
+} >"$tmp" 2>&1
+
+restore() {
+	mount -o remount,ro "$boot"
+	rm -f "$tmp"
+}
+trap restore EXIT
+
+mount -o remount,rw "$boot" || exit 1
+# Copy, then rename, so an interrupted write leaves the previous log intact.
+cp "$tmp" "$boot/groovypi-log.new" &&
+	sync -f "$boot/groovypi-log.new" &&
+	mv -f "$boot/groovypi-log.new" "$boot/groovypi-log.txt"
+ok=$?
+sync -f "$boot"
+exit $ok

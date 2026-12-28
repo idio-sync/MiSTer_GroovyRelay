@@ -1,0 +1,5 @@
+Explanation: GroovyPi boots its own patched kernel. A packaged kernel cannot
+Explanation: output 480i, so never install or upgrade one.
+Package: linux-image-* linux-headers-* linux-base-* raspi-firmware
+Pin: release a=*
+Pin-Priority: -1

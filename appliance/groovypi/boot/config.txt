@@ -1,0 +1,31 @@
+# GroovyPi boot settings. You should not need to change anything here; the
+# settings meant for you are in groovypi.toml, next to this file.
+
+# Load the kernel, command line, device tree and overlays from the groovypi
+# folder. The stock kernel refuses 480i on this output, so it must not be used.
+os_prefix=groovypi/
+arm_64bit=1
+kernel=kernel8.img
+arm_boost=1
+
+# Headphone jack. HDMI audio goes away with "nohdmi" below.
+dtparam=audio=on
+
+# Picture on the VGA666 only. "nohdmi" stops a connected HDMI display from
+# being set up or chosen. VGA666 uses GPIO 2-21, so I2C, SPI and the serial
+# port on the header must stay off.
+dtoverlay=vc4-kms-v3d,nohdmi
+dtoverlay=vc4-kms-vga666
+max_framebuffers=2
+enable_uart=0
+
+# Do not let the firmware add its own video= settings or probe for displays
+# and cameras.
+disable_fw_kms_setup=1
+disable_overscan=1
+display_auto_detect=0
+camera_auto_detect=0
+disable_splash=1
+
+# The network must be wired.
+dtoverlay=disable-wifi

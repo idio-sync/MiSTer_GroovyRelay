@@ -1,0 +1,9 @@
+[Unit]
+Description=Save logs to the boot partition, if asked to
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

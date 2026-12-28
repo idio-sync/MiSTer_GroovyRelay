@@ -1,0 +1,14 @@
+[Unit]
+Description=Apply the hostname and SSH settings from groovypi.toml
+Wants=boot-firmware.mount
+After=boot-firmware.mount
+# Before anything that announces the hostname.
+Before=systemd-networkd.service avahi-daemon.service ssh.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/groovypi-setup
+
+[Install]
+WantedBy=multi-user.target

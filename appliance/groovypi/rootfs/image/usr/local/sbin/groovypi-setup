@@ -1,0 +1,106 @@
+#!/bin/sh
+# Applies the settings from groovypi.toml that the receiver itself does not:
+# hostname and ssh. Runs once per boot. Problems are logged and the default is
+# used; nothing here may stop the Pi from booting to the logo.
+set -u
+
+boot=${GROOVYPI_BOOT:-/boot/firmware}
+config=$boot/groovypi.toml
+hostkey=/etc/ssh/ssh_host_ed25519_key
+
+log() { echo "groovypi-setup: $*"; }
+
+# Windows editors may add a byte-order mark and CRLF line endings.
+plain() { sed -e '1s/^\xef\xbb\xbf//' -e 's/\r$//' "$1"; }
+
+# setting KEY prints the value of a top-level "KEY = value" line, without
+# quotes. The keys used here never contain # or escapes, so this is enough TOML.
+setting() {
+	[ -r "$config" ] || return 0
+	plain "$config" | awk -v key="$1" '
+		{ sub(/#.*/, "") }
+		/^[ \t]*\[/ { exit }
+		{
+			eq = index($0, "=")
+			if (!eq) next
+			k = substr($0, 1, eq - 1); v = substr($0, eq + 1)
+			gsub(/^[ \t"]+|[ \t"]+$/, "", k)
+			gsub(/^[ \t"'\'']+|[ \t"'\'']+$/, "", v)
+			if (k == key) { print v; exit }
+		}'
+}
+
+valid_hostname() {
+	printf '%s\n' "$1" | grep -Eqx '[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+}
+
+set_hostname() {
+	name=$(setting hostname)
+	if [ -z "$name" ]; then
+		name=groovypi
+	elif ! valid_hostname "$name"; then
+		log "hostname \"$name\" is not valid, using groovypi"
+		name=groovypi
+	fi
+	log "hostname is $name"
+	echo "$name" >/proc/sys/kernel/hostname
+}
+
+# install_keys copies the public keys off the FAT partition, where sshd cannot
+# check their permissions, and fails unless at least one is usable.
+install_keys() {
+	mkdir -p /run/groovypi
+	chmod 755 /run/groovypi
+	for src in "$boot/authorized_keys" "$boot/authorized_keys.txt"; do
+		[ -f "$src" ] || continue
+		plain "$src" >/run/groovypi/authorized_keys
+		chmod 600 /run/groovypi/authorized_keys
+		if ssh-keygen -l -f /run/groovypi/authorized_keys; then
+			return 0
+		fi
+		log "$src has no usable public key in it"
+		rm -f /run/groovypi/authorized_keys
+	done
+	return 1
+}
+
+# ensure_host_key creates the key that identifies this Pi, once. It is kept on
+# the card so that ssh does not warn about a changed host after every boot.
+ensure_host_key() {
+	ssh-keygen -y -f "$hostkey" </dev/null >/dev/null 2>&1 && return 0
+
+	log "creating the SSH host key (first use only)"
+	new=/etc/ssh/groovypi-new-host-key
+	mount -o remount,rw / || return 1
+	rm -f "$new" "$new.pub"
+	ssh-keygen -q -t ed25519 -N '' -C groovypi -f "$new" </dev/null &&
+		mv -f "$new.pub" "$hostkey.pub" &&
+		mv -f "$new" "$hostkey"
+	ok=$?
+	sync
+	mount -o remount,ro / || log "could not make the card read-only again; it will be after a restart"
+	return $ok
+}
+
+set_ssh() {
+	case $(setting ssh) in
+	true) ;;
+	false | '') log "ssh is off"; return ;;
+	*) log "ssh must be true or false, leaving it off"; return ;;
+	esac
+	if ! install_keys; then
+		log "ssh = true, but there is no usable authorized_keys file on the boot drive. Leaving ssh off"
+		return
+	fi
+	if ! ensure_host_key; then
+		log "could not create the SSH host key, leaving ssh off"
+		return
+	fi
+	# --no-block: ssh.service is ordered after this script, so waiting for it
+	# here would never end.
+	systemctl start --no-block ssh.service && log "ssh is on, log in as root"
+}
+
+set_hostname
+set_ssh
+exit 0

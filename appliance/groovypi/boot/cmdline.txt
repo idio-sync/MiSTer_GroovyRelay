@@ -1,0 +1,1 @@
+console=tty1 @ROOT@ rootfstype=ext4 rootwait ro fsck.repair=yes quiet loglevel=3 logo.nologo vt.global_cursor_default=0 systemd.show_status=false systemd.condition_first_boot=false drm_kms_helper.fbdev_emulation=0

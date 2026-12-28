@@ -31,3 +31,7 @@ internal/groovy/nlc/testdata/** -text
 # first-run config.toml. A CRLF copy broke the settings UI's per-adapter
 # saves (issue #7), and core.autocrlf would re-embed CRLF on Windows builds.
 internal/config/example.toml text eol=lf
+
+# Installed onto a Linux SD card or read by git apply there. The scripts have
+# no .sh suffix and unit files, udev rules and patches break with CRLF.
+appliance/groovypi/** text eol=lf

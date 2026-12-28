@@ -1,0 +1,10 @@
+[Unit]
+Description=Save logs to the boot partition
+# Opt-in, because it writes to the card. Windows hides file extensions, so
+# accept the name with .txt too.
+ConditionPathExists=|/boot/firmware/savelogs
+ConditionPathExists=|/boot/firmware/savelogs.txt
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/groovypi-savelogs
