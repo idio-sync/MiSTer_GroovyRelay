@@ -23,7 +23,9 @@ class FakeEl {
     this.clicks = 0;
     this.textContent = '';
     this.value = '';
+    this.children = new Map();
   }
+  querySelector(sel) { return this.children.get(sel) || null; }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   setAttribute(k, v) { this.attrs.set(k, String(v)); }
   addEventListener(name, fn) { this.listeners.set(name, fn); }
@@ -38,7 +40,12 @@ function createHarness({ stored = null, storageThrows = false, volume = '40' } =
     ['1', new FakeEl({ 'data-slot': '1' })],
     ['3', new FakeEl({ 'data-slot': '3' }, ['empty'])],
   ]);
-  const keys = ['1', '3'].map((n) => new FakeEl({ 'data-remote-preset': n }));
+  const keys = ['1', '3'].map((n) => {
+    const key = new FakeEl({ 'data-remote-preset': n });
+    key.children.set('[data-remote-name]', new FakeEl());
+    return key;
+  });
+  const listeners = new Map();
   const volDown = new FakeEl({ 'data-remote-volume': '-5' });
   const volUp = new FakeEl({ 'data-remote-volume': '5' });
   const range = new FakeEl();
@@ -60,7 +67,7 @@ function createHarness({ stored = null, storageThrows = false, volume = '40' } =
       if (sel === '[data-remote-volume]') return [volDown, volUp];
       return [];
     },
-    addEventListener() {},
+    addEventListener(name, fn) { listeners.set(name, fn); },
   };
   const window = {
     localStorage: {
@@ -74,7 +81,8 @@ function createHarness({ stored = null, storageThrows = false, volume = '40' } =
   vm.createContext(context);
   const code = fs.readFileSync(path.join(__dirname, '..', 'static', 'remote.js'), 'utf8');
   vm.runInContext(code, context, { filename: 'remote.js' });
-  return { body, toggle, tiles, keys, volDown, volUp, range, flashes, store };
+  const emit = (name) => { const fn = listeners.get(name); if (fn) fn({ type: name }); };
+  return { body, toggle, tiles, keys, volDown, volUp, range, flashes, store, emit };
 }
 
 test('phones default to the remote view and PANEL switches to the full faceplate', () => {
@@ -129,4 +137,23 @@ test('VOL keys clamp to the 0-100 range', () => {
   const bottom = createHarness({ volume: '2' });
   bottom.volDown.click();
   assert.equal(bottom.range.value, '0');
+});
+
+test('keys take the new channel names when the presets change', () => {
+  const h = createHarness();
+  const [first, third] = h.keys;
+  const name = (key) => key.querySelector('[data-remote-name]').textContent;
+  const label = (text) => { const el = new FakeEl(); el.textContent = text; return el; };
+
+  h.tiles.get('3').classes.delete('empty');
+  h.tiles.get('3').children.set('.name', label('Toonami East'));
+  h.tiles.get('1').classes.add('empty');
+  h.emit('chassis:preset-rerendered');
+
+  assert.equal(name(third), 'Toonami East');
+  assert.equal(third.getAttribute('aria-label'), 'Preset 3, Toonami East');
+  assert.equal(third.classList.contains('empty'), false);
+  assert.equal(name(first), '');
+  assert.equal(first.getAttribute('aria-label'), 'Preset 1, empty');
+  assert.equal(first.classList.contains('empty'), true);
 });

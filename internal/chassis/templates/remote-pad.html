@@ -10,7 +10,7 @@
   <span class="remote-cap">Remote</span>
   <div class="remote-keys" role="group" aria-label="Preset keys">
     {{- range $i, $slot := .Slots }}
-    <button class="remote-key" type="button" data-remote-preset="{{$slot.Slot}}" aria-label="Preset {{inc $i}}">{{inc $i}}</button>
+    <button class="remote-key{{if not $slot.Filled}} empty{{end}}" type="button" data-remote-preset="{{$slot.Slot}}" aria-label="Preset {{inc $i}}, {{if $slot.Filled}}{{$slot.Title}}{{else}}empty{{end}}">{{inc $i}}<span class="remote-name" data-remote-name>{{$slot.Title}}</span></button>
     {{- end }}
   </div>
   <div class="remote-row">

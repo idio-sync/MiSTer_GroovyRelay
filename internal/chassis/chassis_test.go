@@ -282,13 +282,13 @@ func TestIdleSnapshot_AllFieldsPopulated(t *testing.T) {
 			ActiveMode: config.VisualizerModeStereoScope,
 			Buttons: []VisualizerButton{
 				{Mode: config.VisualizerModeRetroAnalyzer, Label: "ANALYZER", IconKind: "analyzer"},
-				{Mode: config.VisualizerModeOscilloscopeWave, Label: "OSCILLOSCOPE", IconKind: "wave"},
-				{Mode: config.VisualizerModeStereoScope, Label: "STEREO SCOPE", IconKind: "scope"},
-				{Mode: config.VisualizerModeVUCabinet, Label: "VU CABINET", IconKind: "scope"},
+				{Mode: config.VisualizerModeOscilloscopeWave, Label: "OSCILLOSCOPE", IconKind: "oscilloscope"},
+				{Mode: config.VisualizerModeStereoScope, Label: "STEREO SCOPE", IconKind: "stereo-scope"},
+				{Mode: config.VisualizerModeVUCabinet, Label: "VU CABINET", IconKind: "vu-cabinet"},
 				{Mode: config.VisualizerModeSpectrumWaterfall, Label: "WATERFALL", IconKind: "waterfall"},
-				{Mode: config.VisualizerModeRasterPulse, Label: "RASTER PULSE", IconKind: "wave"},
-				{Mode: config.VisualizerModeCoverVU, Label: "COVER VU", IconKind: "scope"},
-				{Mode: config.VisualizerModeCoverSpectrum, Label: "COVER SPECTRUM", IconKind: "analyzer"},
+				{Mode: config.VisualizerModeRasterPulse, Label: "RASTER PULSE", IconKind: "raster-pulse"},
+				{Mode: config.VisualizerModeCoverVU, Label: "COVER VU", IconKind: "cover-vu"},
+				{Mode: config.VisualizerModeCoverSpectrum, Label: "COVER SPECTRUM", IconKind: "cover-spectrum"},
 			},
 		},
 		Input: InputData{
@@ -634,9 +634,9 @@ func TestChassisCSS_TransportNarrowLayoutAndPreviewDisabled(t *testing.T) {
 	for _, want := range []string{
 		`@container chassis (max-width: 420px)`,
 		// Phone: label is a header row so the key legends get full width.
-		`"label label label"`,
-		`"controls controls controls"`,
-		`"seek volume gear"`,
+		`"label gear"`,
+		`"controls controls"`,
+		`"seek time"`,
 		`grid-area: label;`,
 		`grid-area: controls;`,
 		`grid-area: seek;`,
@@ -665,17 +665,6 @@ func TestChassisCSS_VisualizerPressedStateScoped(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("chassis.css missing visualizer pressed-state selector %q", want)
 		}
-	}
-}
-
-func TestChassisCSS_HasWaterfallIcon(t *testing.T) {
-	t.Parallel()
-	css, err := chassisStaticFS.ReadFile("static/chassis.css")
-	if err != nil {
-		t.Fatalf("ReadFile(static/chassis.css): %v", err)
-	}
-	if !strings.Contains(string(css), "viz-icon--waterfall") {
-		t.Error("chassis.css missing .viz-icon--waterfall rule for the WATERFALL button")
 	}
 }
 

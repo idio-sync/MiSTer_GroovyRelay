@@ -97,7 +97,7 @@ func TestChassisCSS_PresetLivePulseHonorsReducedMotionCascade(t *testing.T) {
 		t.Fatalf("ReadFile(static/chassis.css): %v", err)
 	}
 	text := string(src)
-	baseRule := "body.receiver .preset.live::after"
+	baseRule := "body.receiver .preset.lit.live::after"
 	baseIdx := strings.Index(text, baseRule)
 	if baseIdx == -1 {
 		t.Fatalf("chassis.css missing %q", baseRule)
@@ -214,8 +214,8 @@ func TestChassisCSS_CatalogDrawerAlignsToSectionContentColumn(t *testing.T) {
 	drawerRule := cssRuleBlock(t, text, "body.receiver #catalog-drawer")
 	for _, want := range []string{
 		"display: grid;",
-		"grid-template-columns: 80px minmax(0, 1fr);",
-		"gap: 14px;",
+		"grid-template-columns: var(--strip-col) minmax(0, 1fr);",
+		"gap: var(--strip-gap);",
 	} {
 		if !strings.Contains(drawerRule, want) {
 			t.Fatalf("catalog drawer alignment rule missing %q: %s", want, drawerRule)
@@ -501,7 +501,7 @@ func TestChassisCSS_Task24ResponsiveContainerContracts(t *testing.T) {
 			name:     "600 collapses transport controls",
 			atRule:   "@container chassis (max-width: 600px)",
 			selector: "body.receiver .transport-strip",
-			want:     []string{"grid-template-columns: 60px auto 1fr auto auto;"},
+			want:     []string{"grid-template-columns: minmax(0, 1fr) auto;"},
 		},
 		{
 			name:     "600 adjusts input panel",
@@ -900,7 +900,7 @@ func TestSourceClusterLampsUsePassiveReceiverIndicatorVocabulary(t *testing.T) {
 		"border: 0;",
 		"box-shadow: none;",
 		"font-size: 9px;",
-		"opacity: 0.78;",
+		"color: var(--silk-dim);",
 	} {
 		if !strings.Contains(stateRule, want) {
 			t.Fatalf("source lamp state text should be printed on the faceplate, missing %q: %s", want, stateRule)
