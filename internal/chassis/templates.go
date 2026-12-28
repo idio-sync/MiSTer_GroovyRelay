@@ -65,33 +65,22 @@ var templateFuncs = template.FuncMap{
 	"htmlComment": func(s string) template.HTML {
 		return template.HTML("<!-- " + s + " -->")
 	},
-	"list":                    func(args ...string) []string { return args },
-	"fields":                  strings.Fields,
-	"options":                 optionsHelper,
-	"until":                   func(n int) []struct{} { return make([]struct{}, n) },
-	"volumeAngle":             volumeAngle,
-	"lower":                   strings.ToLower,
-	"upper":                   strings.ToUpper,
-	"dict":                    dictHelper,
-	"itoa":                    itoaHelper,
-	"errOf":                   errOfHelper,
-	"settingsScopeLabel":      settingsScopeLabelHelper,
-	"stub":                    stubHelper,
-	"field":                   fieldHelper,
-	"humanizeBytes":           humanizeBytes,
-	"boolStr":                 boolStr,
-	"i64toa":                  i64toa,
-	"ftoa":                    ftoa,
-	"passwordPlaceholder":     passwordPlaceholder,
-	"adapterPane":             adapterPane,
-	"fieldKindWire":           fieldKindWire,
-	"adapterScopeWire":        adapterScopeWire,
-	"adapterFieldValue":       adapterFieldValue,
-	"asInt64":                 asInt64,
-	"isProviderOverrideField": isProviderOverrideField,
-	"isStreamsBytesField":     isStreamsBytesField,
-	"settingsLabel":           settingsLabel,
-	"adapterBytesUnit":        adapterBytesUnit,
+	"list":                func(args ...string) []string { return args },
+	"fields":              strings.Fields,
+	"options":             optionsHelper,
+	"until":               func(n int) []struct{} { return make([]struct{}, n) },
+	"volumeAngle":         volumeAngle,
+	"lower":               strings.ToLower,
+	"upper":               strings.ToUpper,
+	"dict":                dictHelper,
+	"itoa":                itoaHelper,
+	"errOf":               errOfHelper,
+	"field":               fieldHelper,
+	"boolStr":             boolStr,
+	"i64toa":              i64toa,
+	"ftoa":                ftoa,
+	"passwordPlaceholder": passwordPlaceholder,
+	"adapterPane":         adapterPane,
 	"dspKnobAngle": func(value, min, max any) int {
 		v, lo, hi := dspToFloat(value), dspToFloat(min), dspToFloat(max)
 		if hi == lo {
@@ -99,7 +88,11 @@ var templateFuncs = template.FuncMap{
 		}
 		return int(-135 + (v-lo)/(hi-lo)*270)
 	},
-	"fieldByKey": fieldByKey,
+	"fieldByKey":  fieldByKey,
+	"adapterRow":  adapterRow,
+	"moreRows":    moreRows,
+	"icon":        iconHelper,
+	"enableStops": enableStops,
 }
 
 // adapterPane returns the AdapterPaneData for the named adapter from the
@@ -180,49 +173,12 @@ func adapterFieldValue(v any, kind string) string {
 	return ""
 }
 
-// asInt64 coerces a config byte-ceiling value to int64 for humanizeBytes.
-// TOML integers decode as int64; the int / float64 arms guard test and
-// JSON-roundtrip paths.
-func asInt64(v any) int64 {
-	switch x := v.(type) {
-	case int64:
-		return x
-	case int:
-		return int64(x)
-	case float64:
-		return int64(x)
-	}
-	return 0
-}
-
 // isProviderOverrideField reports whether a streams field key is a
 // per-provider catalog-refresh override ("providers.<id>.catalog_refresh_hours").
 // Those rows are rendered by the dedicated provider-override loop, not the
 // generic field loop.
 func isProviderOverrideField(key string) bool {
 	return strings.HasPrefix(key, "providers.")
-}
-
-// isStreamsBytesField reports whether a streams field key is a byte-ceiling
-// field that should render with a humanizeBytes row-end annotation.
-func isStreamsBytesField(key string) bool {
-	switch key {
-	case "max_manifest_bytes", "max_catalog_bytes":
-		return true
-	}
-	return false
-}
-
-// adapterBytesUnit picks the display unit for an adapter byte-ceiling
-// field so the drawer edits "20" GB instead of "21474836480"; the wire
-// value stays raw bytes (settings-drawer.js scales back via
-// data-bytes-scale). The torrent cache budget spans GiB-TiB; the streams
-// manifest/catalog ceilings are MiB-scale.
-func adapterBytesUnit(key string) string {
-	if key == "max_cache_bytes" {
-		return "GB"
-	}
-	return "MB"
 }
 
 // settingsLabel renders an adapter FieldDef label in the drawer's label
@@ -419,204 +375,170 @@ func errOfHelper(errs map[string]string, name string) string {
 	return errs[name]
 }
 
-// settingsScopeLabelHelper uppercases a scope key ("hot" -> "HOT", etc.).
-func settingsScopeLabelHelper(scope string) string {
-	return strings.ToUpper(scope)
-}
-
-// stubPaneArgs is the option struct settings-drawer.html's stub template
-// expects. ID maps to data-pane; Title is the section heading; Spec is
-// the "4B" / "4C" label.
-type stubPaneArgs struct {
-	ID    string
-	Title string
-	Spec  string
-}
-
-// stubHelper constructs a stubPaneArgs for use in templates.
-func stubHelper(id, title, spec string) stubPaneArgs {
-	return stubPaneArgs{ID: id, Title: title, Spec: spec}
-}
-
-// fieldHelper renders one field row. The option bag (built by dict in
-// templates) supports the keys: Name, Type, Label, Help, Value,
-// Placeholder, Scope, Unit, Options, InputWidth, Error, and Min / Max /
-// Step for Type=number.
+// fieldHelper renders one settings row: label and help on the left, control
+// and its message on the right. The option bag (built by dict in templates)
+// supports the keys: Name, Adapter, Type, Label, Help, Value, Placeholder,
+// Scope, Running, Unit, BytesUnit, Options, Words, When, Error, and
+// Min / Max / Step for numbers.
 //
-// All values are HTML-escaped. Type=switch renders a <button>, not an
-// <input>; switches POST via client JS, not by form submission.
+// All values are HTML-escaped. The row's message (when a change applies, a
+// failed save, a waiting restart) is written by settings-drawer.js from
+// data-scope, data-stops and data-running; the server renders only an error.
 func fieldHelper(args map[string]any) template.HTML {
+	esc := html.EscapeString
 	get := func(key string) string {
-		if v, ok := args[key]; ok {
-			if s, ok := v.(string); ok {
-				return s
-			}
-		}
-		return ""
+		s, _ := args[key].(string)
+		return s
 	}
-	name := get("Name")
-	typ := get("Type")
-	label := get("Label")
-	help := get("Help")
-	value := get("Value")
-	placeholder := get("Placeholder")
+	name, typ, adapter := get("Name"), get("Type"), get("Adapter")
+	value, placeholder, unit := get("Value"), get("Placeholder"), get("Unit")
+	help, errMsg := get("Help"), get("Error")
 	scope := get("Scope")
-	unit := get("Unit")
-	bytesUnit := get("BytesUnit")
-	inputWidth := get("InputWidth")
-	errMsg := get("Error")
-	adapter := get("Adapter")
-	rowEnd := get("RowEnd")
-	var rangeAttr string
-	for _, k := range []string{"Min", "Max", "Step"} {
-		if v := get(k); v != "" {
-			rangeAttr += fmt.Sprintf(` %s="%s"`, strings.ToLower(k), html.EscapeString(v))
-		}
+	stops := settingsStops(adapter, scope)
+	if scope == "recast" && stops == "" {
+		scope = "next" // nothing is stopped: it waits for the next cast
 	}
-	skipEmpty, _ := args["SkipEmpty"].(bool)
 
-	// Identity attribute: bridge fields are addressed by data-field (the field
-	// key); adapter fields by data-adapter (the adapter name). Mutually
-	// exclusive so the 4A bridge JS handlers (which select [data-field]) never
-	// match adapter inputs, and the 4D adapter JS handlers (which select
-	// [data-adapter]) never match bridge inputs.
-	identAttr := fmt.Sprintf(` data-field="%s"`, html.EscapeString(name))
+	owner := adapter
+	if owner == "" {
+		owner = "bridge"
+	}
+	id := fieldControlID(owner, name)
+
+	// Attributes every control carries. Bridge fields are addressed by
+	// data-field, adapter fields by data-adapter plus their name; never both,
+	// so a save always has one destination.
+	var attrs strings.Builder
+	attr := func(k, v string) { fmt.Fprintf(&attrs, ` %s="%s"`, k, esc(v)) }
 	if adapter != "" {
-		identAttr = fmt.Sprintf(` data-adapter="%s"`, html.EscapeString(adapter))
-	}
-
-	rowClass := "field-row"
-	if errMsg != "" {
-		rowClass += " has-err"
-	}
-
-	// Accessible name: the <label> points at the control via for=, and the
-	// control is named by the label text alone (aria-labelledby) so the
-	// help paragraph becomes its description rather than part of its name.
-	scopeKey := "bridge"
-	if adapter != "" {
-		scopeKey = adapter
-	}
-	ctrlID := fieldControlID(scopeKey, name)
-	a11yAttr := fmt.Sprintf(` id="%s" aria-labelledby="%s-l"`, ctrlID, ctrlID)
-	if help != "" {
-		a11yAttr += fmt.Sprintf(` aria-describedby="%s-h"`, ctrlID)
-	}
-	identAttr += a11yAttr
-
-	// Label cell.
-	var labelHTML string
-	if help != "" {
-		labelHTML = fmt.Sprintf(`<label for="%s"><span id="%s-l">%s</span> <span class="help" id="%s-h">%s</span></label>`,
-			ctrlID, ctrlID, html.EscapeString(label), ctrlID, html.EscapeString(help))
+		attr("data-adapter", adapter)
 	} else {
-		labelHTML = fmt.Sprintf(`<label for="%s"><span id="%s-l">%s</span></label>`,
-			ctrlID, ctrlID, html.EscapeString(label))
+		attr("data-field", name)
+	}
+	attr("id", id)
+	attr("aria-labelledby", id+"-l")
+	described := id + "-m"
+	if help != "" {
+		described = id + "-h " + described
+	}
+	attr("aria-describedby", described)
+	if scope != "" && scope != "hot" {
+		attr("data-scope", scope)
+	}
+	if stops != "" {
+		attr("data-stops", stops)
+	}
+	if running, ok := args["Running"].(string); ok && scope == "reboot" {
+		attr("data-running", running)
 	}
 
-	// Middle cell — type-specific.
-	var middleHTML string
+	options, _ := args["Options"].([]map[string]any)
+	option := func(opt map[string]any) (string, string) {
+		v, _ := opt["Value"].(string)
+		label, _ := opt["Label"].(string)
+		if label == "" {
+			label = v
+		}
+		return v, label
+	}
+
+	var control string
+	labelFor := fmt.Sprintf(`<label class="field-label" for="%s"`, id)
+	labelEnd := "label"
+	rowClass := "field-row"
 	switch typ {
 	case "text", "path":
-		extra := ""
-		if typ == "path" {
-			extra = " path"
-		}
-		hasValue := ""
-		if value != "" {
-			hasValue = " has-value"
-		}
-		middleHTML = fmt.Sprintf(`<input class="field-input%s%s" name="%s" value="%s" placeholder="%s"%s>`,
-			extra, hasValue,
-			html.EscapeString(name), html.EscapeString(value), html.EscapeString(placeholder), identAttr)
+		control = fmt.Sprintf(`<input class="field-input" type="text" name="%s" value="%s" placeholder="%s" autocomplete="off" spellcheck="false"%s>`,
+			esc(name), esc(value), esc(placeholder), attrs.String())
 	case "number":
-		// Byte-ceiling fields edit in a human unit (BytesUnit) while the wire
-		// value stays raw bytes: scale the stored count down for display and
-		// stamp data-bytes-scale so the client can multiply back on save. The
-		// unit label rides the same .row-end path as a plain Unit, so set unit
-		// from BytesUnit here.
-		bytesAttr := ""
-		if bytesUnit != "" {
-			if scale, ok := bytesUnitScale[bytesUnit]; ok {
-				value = scaleBytesForDisplay(value, scale)
-				bytesAttr = fmt.Sprintf(` data-bytes-scale="%d"`, scale)
-				unit = bytesUnit
+		// Byte counts edit in a human unit; settings-drawer.js multiplies the
+		// number back to raw bytes by data-bytes-scale on save.
+		if scale, ok := bytesUnitScale[get("BytesUnit")]; ok {
+			value = scaleBytesForDisplay(value, scale)
+			attr("data-bytes-scale", strconv.FormatInt(scale, 10))
+			unit = get("BytesUnit")
+		}
+		for _, k := range []string{"Min", "Max"} {
+			if v := get(k); v != "" {
+				attr(strings.ToLower(k), v)
 			}
 		}
-		hasValue := ""
-		if value != "" {
-			hasValue = " has-value"
+		step := get("Step")
+		if step == "" && unit != "" && unit == get("BytesUnit") {
+			step = "any"
 		}
-		style := ""
-		if inputWidth != "" {
-			style = fmt.Sprintf(` style="max-width:%s"`, html.EscapeString(inputWidth))
+		if step != "" {
+			attr("step", step)
 		}
-		middleHTML = fmt.Sprintf(`<input class="field-input num%s" type="number" name="%s" value="%s"%s%s%s%s>`,
-			hasValue, html.EscapeString(name), html.EscapeString(value), rangeAttr, style, bytesAttr, identAttr)
+		control = fmt.Sprintf(`<input class="field-input num" type="number" name="%s" value="%s" placeholder="%s" autocomplete="off"%s>`,
+			esc(name), esc(value), esc(placeholder), attrs.String())
 	case "password":
-		// 4B password rendering: never echo the stored password into the
-		// HTML response — render value="" always. Placeholder communicates
-		// stored-vs-not-set state to the operator (passwordPlaceholder
-		// helper picks "••••••••" or "not set"). has-value is omitted
-		// because the input is always empty at server-render time;
-		// the client JS adds has-value on operator input.
-		skipAttr := ""
-		if skipEmpty {
-			skipAttr = ` data-skip-empty="true"`
-		}
-		middleHTML = fmt.Sprintf(`<input class="field-input" type="password" name="%s" value="" placeholder="%s"%s%s>`,
-			html.EscapeString(name), html.EscapeString(placeholder), skipAttr, identAttr)
-		_ = value // value is intentionally not used for password — preserve-on-empty lives in the server overlay
+		// The stored password is never sent to the page; the placeholder says
+		// whether there is one.
+		control = fmt.Sprintf(`<input class="field-input" type="password" name="%s" value="" placeholder="%s" autocomplete="new-password"%s>`,
+			esc(name), esc(placeholder), attrs.String())
 	case "select":
-		options, _ := args["Options"].([]map[string]any)
 		var b strings.Builder
-		fmt.Fprintf(&b, `<select class="field-input has-value" name="%s"%s>`, html.EscapeString(name), identAttr)
+		fmt.Fprintf(&b, `<span class="field-select"><select class="field-input" name="%s" autocomplete="off"%s>`, esc(name), attrs.String())
 		for _, opt := range options {
-			ov, _ := opt["Value"].(string)
-			ol, _ := opt["Label"].(string)
-			if ol == "" {
-				ol = ov
-			}
+			v, label := option(opt)
 			selected := ""
-			if ov == value {
+			if v == value {
 				selected = " selected"
 			}
-			fmt.Fprintf(&b, `<option value="%s"%s>%s</option>`,
-				html.EscapeString(ov), selected, html.EscapeString(ol))
+			fmt.Fprintf(&b, `<option value="%s"%s>%s</option>`, esc(v), selected, esc(label))
 		}
-		b.WriteString(`</select>`)
-		middleHTML = b.String()
+		control = b.String() + `</select>` + string(iconHelper("down")) + `</span>`
+	case "keys":
+		// Two or three short choices as a row of keys. The radio name is the
+		// control id: two pages can hold a field with the same key.
+		labelFor, labelEnd = `<span class="field-label"`, "span"
+		var b strings.Builder
+		fmt.Fprintf(&b, `<div class="seg" role="radiogroup" data-key="%s"%s>`, esc(name), attrs.String())
+		for _, opt := range options {
+			v, label := option(opt)
+			checked := ""
+			if v == value {
+				checked = " checked"
+			}
+			fmt.Fprintf(&b, `<label><input type="radio" name="%s" value="%s" autocomplete="off"%s><span>%s</span></label>`,
+				id, esc(v), checked, esc(label))
+		}
+		control = b.String() + `</div>`
 	case "switch":
-		onClass := ""
-		aria := "false"
+		rowClass += " is-switch"
+		on := ""
 		if value == "true" {
-			onClass = " on"
-			aria = "true"
+			on = " on"
 		}
-		middleHTML = fmt.Sprintf(`<button class="switch%s" name="%s"%s type="button" aria-pressed="%s"></button>`,
-			onClass, html.EscapeString(name), identAttr, aria)
+		control = fmt.Sprintf(`<button class="switch%s" name="%s" type="button" aria-pressed="%s"%s></button>`,
+			on, esc(name), boolStr(value == "true"), attrs.String())
 	default:
-		middleHTML = fmt.Sprintf(`<!-- unknown field type %q -->`, html.EscapeString(typ))
+		control = fmt.Sprintf(`<!-- unknown field type %q -->`, esc(typ))
+	}
+	if unit != "" {
+		control = fmt.Sprintf(`<span class="field-line">%s<span class="field-unit">%s</span></span>`, control, esc(unit))
 	}
 
-	// A unit (or a RowEnd annotation such as humanizeBytes output, which wins
-	// when both are set) sits beside the control in .row-end. The scope tag is
-	// always a direct row child, so every tag lands in the same grid column.
-	scopeHTML := fmt.Sprintf(`<span class="scope %s">%s</span>`, html.EscapeString(scope), strings.ToUpper(scope))
-	if rowEnd == "" && typ == "number" {
-		rowEnd = unit
+	row := ""
+	if words := get("Words"); words != "" {
+		row += fmt.Sprintf(` data-words="%s"`, esc(words))
 	}
-	if rowEnd != "" {
-		middleHTML += fmt.Sprintf(`<span class="row-end"><span class="field-unit">%s</span></span>`, html.EscapeString(rowEnd))
+	if when := get("When"); when != "" {
+		row += fmt.Sprintf(` data-when="%s"`, esc(when))
 	}
-
+	helpHTML := ""
+	if help != "" {
+		helpHTML = fmt.Sprintf(`<p class="help" id="%s-h">%s</p>`, id, esc(help))
+	}
 	errHTML := ""
 	if errMsg != "" {
-		errHTML = fmt.Sprintf(`<div class="field-err">%s</div>`, html.EscapeString(errMsg))
+		rowClass += " has-err"
+		errHTML = fmt.Sprintf(`<div class="field-err">%s</div>`, esc(errMsg))
 	}
-
-	return template.HTML(fmt.Sprintf(`<div class="%s">%s%s%s%s</div>`,
-		rowClass, labelHTML, middleHTML, errHTML, scopeHTML))
+	return template.HTML(fmt.Sprintf(
+		`<div class="%s" data-key="%s"%s><div class="field-text">%s id="%s-l">%s</%s>%s</div><div class="field-ctl">%s<div class="field-msg" id="%s-m">%s</div></div></div>`,
+		rowClass, esc(name), row, labelFor, id, esc(get("Label")), labelEnd, helpHTML, control, id, errHTML))
 }
 
 // fieldControlID derives a stable, document-unique element id for a

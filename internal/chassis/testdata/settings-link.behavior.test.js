@@ -278,6 +278,7 @@ function createHarness() {
     clearTimeout() {},
     console: { warn() {} },
   };
+  context.CustomEvent = class {}; context.document.dispatchEvent = () => {};
   vm.createContext(context);
   const code = fs.readFileSync(
     path.join(__dirname, '..', 'static', 'settings-drawer.js'),
@@ -363,6 +364,7 @@ function createLocalFilesHarness() {
     clearTimeout() {},
     console: { warn() {} },
   };
+  context.CustomEvent = class {}; context.document.dispatchEvent = () => {};
   vm.createContext(context);
   const code = fs.readFileSync(
     path.join(__dirname, '..', 'static', 'settings-drawer.js'),

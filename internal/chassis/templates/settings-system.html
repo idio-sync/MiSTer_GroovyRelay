@@ -1,76 +1,80 @@
 {{- define "settings-system" -}}
-{{/* System tab — the bridge process itself: its listener and state
-     directory, the external tools it shells out to, logging, and the
-     destructive reset (kept last, away from routine settings). */}}
-<div class="settings-pane" data-pane="system" role="tabpanel" id="settings-pane-system" aria-labelledby="settings-tab-system">
-
+{{/* The bridge program itself, with the destructive reset last. */}}
+<section class="settings-page" data-page="system" aria-labelledby="page-system" hidden>
+  {{ template "settings-page-head" (dict "ID" "system" "Title" "System" "Desc" "The bridge program itself.") }}
+  {{- if .CPUWarning }}
+  <div class="settings-warn" role="alert">{{ .CPUWarning }}</div>
+  {{- end }}
   <div class="settings-section">
-    <h4>Bridge</h4>
-    {{- if .CPUWarning }}
-    <div class="settings-warn" role="alert">{{ .CPUWarning }}</div>
-    {{- end }}
+    <h3>Network</h3>
+    <div class="settings-rows">
     {{ field (dict
-      "Name" "ui_http_port" "Type" "number" "Label" "HTTP port"
-      "Help" "Serves this UI and Plex Companion on one listener."
-      "Value" (itoa .Bridge.UI.HTTPPort)
-      "Scope" "reboot"
+      "Name" "ui_http_port" "Type" "number" "Label" "Web port" "Words" "http port"
+      "Help" "The port for this page and for Plex."
+      "Value" (itoa .Bridge.UI.HTTPPort) "Running" (itoa .Running.UI.HTTPPort)
+      "Scope" "reboot" "Min" "1" "Max" "65535"
       "Error" (errOf .Errors "ui_http_port")) }}
     {{ field (dict
-      "Name" "host_ip" "Type" "text" "Label" "Host IP"
-      "Help" "LAN IP advertised to Plex. Leave blank to auto-detect."
-      "Value" .Bridge.HostIP "Placeholder" "auto-detect"
+      "Name" "host_ip" "Type" "text" "Label" "Bridge address" "Words" "host ip"
+      "Help" "The address given to Plex. Set it if this computer has several networks."
+      "Value" .Bridge.HostIP "Running" .Running.HostIP "Placeholder" "Find automatically"
       "Scope" "reboot"
       "Error" (errOf .Errors "host_ip")) }}
+    </div>
+  </div>
+  <div class="settings-section">
+    <h3>Storage</h3>
+    <div class="settings-rows">
     {{ field (dict
-      "Name" "data_dir" "Type" "path" "Label" "Data directory"
-      "Help" "Where plex.json and other persistent state live. Leave empty for the OS default."
-      "Value" .Bridge.DataDir "Placeholder" "OS default"
+      "Name" "data_dir" "Type" "path" "Label" "Data folder" "Words" "directory"
+      "Help" "Holds account links, device identity and caches."
+      "Value" .Bridge.DataDir "Running" .Running.DataDir "Placeholder" "System default"
       "Scope" "reboot"
       "Error" (errOf .Errors "data_dir")) }}
+    </div>
   </div>
-
   <div class="settings-section">
-    <h4>Logging</h4>
-    {{ field (dict
-      "Name" "logging_debug" "Type" "switch" "Label" "Debug logging"
-      "Help" "Emit verbose slog records (request traces, timeline pushes, subscriber prunes). Persisted across restarts."
-      "Value" (boolStr .Bridge.Logging.Debug)
-      "Scope" "hot") }}
-  </div>
-
-  <div class="settings-section wide">
-    <h4>External tools</h4>
+    <h3>Helper programs</h3>
+    <p class="section-intro">Leave these empty to use the bundled programs, then whatever is on PATH.</p>
+    <div class="settings-rows">
     {{ field (dict
       "Name" "ffmpeg_path" "Type" "path" "Label" "FFmpeg path"
-      "Help" "Leave empty to use the bundled sidecar, then PATH."
-      "Value" .Bridge.FFmpegPath "Placeholder" "auto"
+      "Value" .Bridge.FFmpegPath "Placeholder" "Find automatically"
       "Scope" "hot"
       "Error" (errOf .Errors "ffmpeg_path")) }}
     {{ field (dict
       "Name" "ffprobe_path" "Type" "path" "Label" "FFprobe path"
-      "Value" .Bridge.FFprobePath "Placeholder" "auto"
+      "Value" .Bridge.FFprobePath "Placeholder" "Find automatically"
       "Scope" "hot"
       "Error" (errOf .Errors "ffprobe_path")) }}
     {{ field (dict
       "Name" "ytdlp_path" "Type" "path" "Label" "yt-dlp path"
-      "Value" .Bridge.YTDLPPath "Placeholder" "auto"
+      "Value" .Bridge.YTDLPPath "Placeholder" "Find automatically"
       "Scope" "hot"
       "Error" (errOf .Errors "ytdlp_path")) }}
-  </div>
-
-  <div class="settings-section wide danger-zone">
-    <h4>Maintenance</h4>
-    <div class="field-row" id="restore-defaults-row">
-      <label>Reset to defaults <span class="help">Rewrites <code>config.toml</code> with application defaults. Persisted state in <code>data_dir</code> (device UUID, Plex token, streams cache) is preserved. Requires a bridge restart to apply.</span></label>
-      <div>
-        <button class="action-btn danger"
-                id="restore-defaults-btn"
-                type="button">⚠ Reset…</button>
-        <div class="action-result" id="restore-defaults-result"></div>
-      </div>
-      <span class="scope reboot">REBOOT</span>
     </div>
   </div>
-
-</div>
+  <div class="settings-section">
+    <h3>Logging</h3>
+    <div class="settings-rows">
+    {{ field (dict
+      "Name" "logging_debug" "Type" "switch" "Label" "Debug logging"
+      "Help" "Writes much more detail to the log."
+      "Value" (boolStr .Bridge.Logging.Debug)
+      "Scope" "hot") }}
+    </div>
+  </div>
+  <div class="settings-section">
+    <h3>Reset</h3>
+    <div class="settings-rows">
+    <div class="field-row" id="restore-defaults-row" data-key="reset" data-words="restore defaults factory">
+      <div class="field-text"><span class="field-label">Reset all settings</span><p class="help">Rewrites config.toml with the defaults. Your data folder, Plex link and device identity stay.</p></div>
+      <div class="field-ctl">
+        <button class="setup-key danger" id="restore-defaults-btn" type="button">Reset…</button>
+        <div class="action-result" id="restore-defaults-result" role="status"></div>
+      </div>
+    </div>
+    </div>
+  </div>
+</section>
 {{- end -}}

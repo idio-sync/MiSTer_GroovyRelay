@@ -14,7 +14,7 @@ Sessions run until EOF or until another cast starts. Basic pause and seek contro
 
 Owncast sites can be pasted as their homepage URL. The adapter detects Owncast through the same-origin `/api/status` endpoint and plays `/hls/stream.m3u8`.
 
-The curated auto-resolve list lives under **Settings → URL → yt-dlp hosts**. More `yt-dlp` sites can be added there.
+The curated auto-resolve list lives under **Setup → Web links → Sites**. More `yt-dlp` sites can be added there.
 
 ## Live HLS buffering
 
@@ -28,12 +28,12 @@ The CRT `BUFFERING...` slate is not part of this v1 path yet; the current behavi
 
 ## Cookies for auth-walled content
 
-Age-gated YouTube videos, members-only Twitch VODs, and similar content require login cookies. The URL adapter settings have a **Cookies** field that accepts a Netscape-format `cookies.txt`.
+Age-gated YouTube videos, members-only Twitch VODs, and similar content require login cookies. The Web links page in Setup has a **Cookies** field that accepts a Netscape-format `cookies.txt`.
 
 1. Install a cookies export extension such as [Get cookies.txt LOCALLY](https://github.com/kairi003/Get-cookies.txt-LOCALLY) for Chrome/Edge or [cookies.txt](https://addons.mozilla.org/firefox/addon/cookies-txt/) for Firefox.
 2. Log in to the site you want to cast from.
 3. Export the cookies file.
-4. Open **Settings → URL**, paste the file contents into **Cookies**, and click **Save cookies**.
+4. Open **Setup → Web links**, paste the file contents into **Cookies**, and click **Save cookies**.
 
 Cookies are saved to `<bridge.data_dir>/url_cookies.txt` with mode `0600` on POSIX systems and survive container restarts through the existing `data_dir` volume mount. Click **Clear** to remove them.
 

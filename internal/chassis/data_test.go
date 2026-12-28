@@ -2,7 +2,6 @@ package chassis
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -370,34 +369,7 @@ type fakeCatalogViewer struct {
 
 func (f fakeCatalogViewer) Catalog() []adapters.CatalogProvider { return f.providers }
 
-func TestBuildSettingsData_AdapterCountExcludesAUX(t *testing.T) {
-	t.Parallel()
-	reg := adapters.NewRegistry()
-	mustRegister(t, reg, fakeNamedAdapter{name: "plex"})
-	mustRegister(t, reg, fakeNamedAdapter{name: "aux"})
-	mustRegister(t, reg, fakeNamedAdapter{name: "dlna"})
-	bridge := config.BridgeConfig{DataDir: "/var/lib/relay"}
-	got := buildSettingsData(bridge, reg, nil, nil)
-	if got.AdapterCount != 2 {
-		t.Errorf("AdapterCount = %d, want 2 (aux excluded)", got.AdapterCount)
-	}
-	if got.Bridge.DataDir != "/var/lib/relay" {
-		t.Errorf("Bridge.DataDir = %q, want /var/lib/relay", got.Bridge.DataDir)
-	}
-	if got.Errors == nil {
-		t.Errorf("Errors map is nil; want empty initialized map")
-	}
-}
-
-func TestBuildSettingsData_NilCatalogYieldsZeroCount(t *testing.T) {
-	t.Parallel()
-	got := buildSettingsData(config.BridgeConfig{}, adapters.NewRegistry(), nil, nil)
-	if got.CatalogProviderCount != 0 {
-		t.Errorf("CatalogProviderCount = %d, want 0", got.CatalogProviderCount)
-	}
-}
-
-func TestBuildSettingsData_CatalogPaneProviderCountAndChannels(t *testing.T) {
+func TestBuildSettingsData_CountsChannels(t *testing.T) {
 	mgr := &fakeCatalogManager{
 		providers: []CatalogProviderState{
 			{ID: "mtv-rewind", ChannelCount: 73, Live: false},
@@ -405,16 +377,7 @@ func TestBuildSettingsData_CatalogPaneProviderCountAndChannels(t *testing.T) {
 			{ID: "toonami-aftermath", ChannelCount: 4, Live: true, HLSBufferDisabled: false},
 		},
 	}
-	catalog := fakeCatalogViewer{providers: []adapters.CatalogProvider{
-		{ID: "browse-only"},
-	}}
-	got := buildSettingsData(config.BridgeConfig{}, nil, catalog, mgr)
-	if got.CatalogProviderCount != 1 {
-		t.Errorf("CatalogProviderCount = %d; want 1 (existing tab badge from StreamsCatalogViewer)", got.CatalogProviderCount)
-	}
-	if got.CatalogPaneProviderCount != 3 {
-		t.Errorf("CatalogPaneProviderCount = %d; want 3", got.CatalogPaneProviderCount)
-	}
+	got := buildSettingsData(config.BridgeConfig{}, mgr)
 	if got.CatalogChannelCount != 90 {
 		t.Errorf("CatalogChannelCount = %d; want 90", got.CatalogChannelCount)
 	}
@@ -429,7 +392,7 @@ func TestBuildSettingsData_DirectStreamHLSAllLiveDisabled(t *testing.T) {
 			{ID: "toonami-aftermath", Live: true, HLSBufferDisabled: true},
 		},
 	}
-	got := buildSettingsData(config.BridgeConfig{}, nil, nil, mgr)
+	got := buildSettingsData(config.BridgeConfig{}, mgr)
 	if !got.DirectStreamHLSBufferDisabled {
 		t.Errorf("DirectStreamHLSBufferDisabled = false; want true (all Live disabled)")
 	}
@@ -442,7 +405,7 @@ func TestBuildSettingsData_DirectStreamHLSMixedStateRendersOff(t *testing.T) {
 			{ID: "live2", Live: true, HLSBufferDisabled: false},
 		},
 	}
-	got := buildSettingsData(config.BridgeConfig{}, nil, nil, mgr)
+	got := buildSettingsData(config.BridgeConfig{}, mgr)
 	if got.DirectStreamHLSBufferDisabled {
 		t.Errorf("DirectStreamHLSBufferDisabled = true; want false (mixed renders as off)")
 	}
@@ -454,24 +417,14 @@ func TestBuildSettingsData_NoLiveProvidersDirectStreamHLSFalse(t *testing.T) {
 			{ID: "mtv-rewind", Live: false, HLSBufferDisabled: true},
 		},
 	}
-	got := buildSettingsData(config.BridgeConfig{}, nil, nil, mgr)
+	got := buildSettingsData(config.BridgeConfig{}, mgr)
 	if got.DirectStreamHLSBufferDisabled {
 		t.Errorf("DirectStreamHLSBufferDisabled = true; want false (no Live)")
 	}
 }
 
 func TestBuildSettingsData_NilCatalogManagerEmpty(t *testing.T) {
-	catalog := fakeCatalogViewer{providers: []adapters.CatalogProvider{
-		{ID: "mtv-rewind"},
-		{ID: "cartoon-rewind"},
-	}}
-	got := buildSettingsData(config.BridgeConfig{}, nil, catalog, nil)
-	if got.CatalogProviderCount != 2 {
-		t.Errorf("CatalogProviderCount = %d; want 2 (tab badge fallback)", got.CatalogProviderCount)
-	}
-	if got.CatalogPaneProviderCount != 0 {
-		t.Errorf("CatalogPaneProviderCount = %d; want 0", got.CatalogPaneProviderCount)
-	}
+	got := buildSettingsData(config.BridgeConfig{}, nil)
 	if got.CatalogProviders != nil {
 		t.Errorf("CatalogProviders = %v; want nil", got.CatalogProviders)
 	}
@@ -737,126 +690,6 @@ func TestSettingsData_LocalFilesPaneDoesNotRenderBrowseDrawerWithoutService(t *t
 	}
 }
 
-func TestSettingsData_DLNAHint_Listening(t *testing.T) {
-	t.Parallel()
-	saver := &fakeAdapterSettingsSaver{
-		current: map[string]map[string]any{"dlna": {"enabled": true}},
-		fields: map[string][]adapters.FieldDef{
-			"dlna": {{Key: "enabled", Kind: adapters.KindBool}},
-		},
-	}
-	s := &Server{cfg: Config{Version: "test", StartedAt: time.Unix(0, 0), AdapterSettingsSaver: saver}}
-	data := s.buildSettingsData()
-	for _, a := range data.Adapters {
-		if a.Name == "dlna" {
-			if a.Hint != "PUSH · LISTENING" {
-				t.Errorf("dlna hint = %q, want 'PUSH · LISTENING'", a.Hint)
-			}
-		}
-	}
-}
-
-func TestSettingsData_DLNAHint_Disabled(t *testing.T) {
-	t.Parallel()
-	saver := &fakeAdapterSettingsSaver{
-		current: map[string]map[string]any{"dlna": {"enabled": false}},
-		fields: map[string][]adapters.FieldDef{
-			"dlna": {{Key: "enabled", Kind: adapters.KindBool}},
-		},
-	}
-	s := &Server{cfg: Config{Version: "test", StartedAt: time.Unix(0, 0), AdapterSettingsSaver: saver}}
-	data := s.buildSettingsData()
-	for _, a := range data.Adapters {
-		if a.Name == "dlna" && a.Hint != "PUSH · DISABLED" {
-			t.Errorf("dlna hint = %q, want 'PUSH · DISABLED'", a.Hint)
-		}
-	}
-}
-
-// TestSettingsData_CastHint_EnabledState pins that plex and jellyfin hints
-// reflect the live enabled state (CAST · LISTENING/DISABLED), mirroring the
-// DLNA PUSH · LISTENING/DISABLED convention rather than a static auth-mechanism
-// label.
-func TestSettingsData_CastHint_EnabledState(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name    string
-		enabled bool
-		want    string
-	}{
-		{"plex", true, "CAST · LISTENING"},
-		{"plex", false, "CAST · DISABLED"},
-		{"jellyfin", true, "CAST · LISTENING"},
-		{"jellyfin", false, "CAST · DISABLED"},
-		{"spotify", true, "CAST · LISTENING"},
-		{"spotify", false, "CAST · DISABLED"},
-		{"airplay", true, "CAST · LISTENING"},
-		{"airplay", false, "CAST · DISABLED"},
-	}
-	for _, tc := range cases {
-		tc := tc
-		t.Run(fmt.Sprintf("%s_%t", tc.name, tc.enabled), func(t *testing.T) {
-			t.Parallel()
-			saver := &fakeAdapterSettingsSaver{
-				current: map[string]map[string]any{tc.name: {"enabled": tc.enabled}},
-				fields: map[string][]adapters.FieldDef{
-					tc.name: {{Key: "enabled", Kind: adapters.KindBool}},
-				},
-			}
-			s := &Server{cfg: Config{Version: "test", StartedAt: time.Unix(0, 0), AdapterSettingsSaver: saver}}
-			data := s.buildSettingsData()
-			found := false
-			for _, a := range data.Adapters {
-				if a.Name == tc.name {
-					found = true
-					if a.Hint != tc.want {
-						t.Errorf("%s hint = %q, want %q", tc.name, a.Hint, tc.want)
-					}
-				}
-			}
-			if !found {
-				t.Fatalf("%s pane missing from data.Adapters", tc.name)
-			}
-		})
-	}
-}
-
-func TestSettingsData_TorrentHint_Static(t *testing.T) {
-	t.Parallel()
-	saver := &fakeAdapterSettingsSaver{
-		current: map[string]map[string]any{"torrent": {"enabled": false}},
-		fields: map[string][]adapters.FieldDef{
-			"torrent": {{Key: "enabled", Kind: adapters.KindBool}},
-		},
-	}
-	s := &Server{cfg: Config{Version: "test", StartedAt: time.Unix(0, 0), AdapterSettingsSaver: saver}}
-	data := s.buildSettingsData()
-	for _, a := range data.Adapters {
-		if a.Name == "torrent" && a.Hint != "PASTE-IN · BT" {
-			t.Errorf("torrent hint = %q, want 'PASTE-IN · BT'", a.Hint)
-		}
-	}
-}
-
-func TestSettingsData_StreamsHint_ChannelCount(t *testing.T) {
-	t.Parallel()
-	saver := &fakeAdapterSettingsSaver{
-		current: map[string]map[string]any{"streams": {"enabled": true}},
-		fields: map[string][]adapters.FieldDef{
-			"streams": {{Key: "enabled", Kind: adapters.KindBool}},
-		},
-	}
-	s := &Server{cfg: Config{Version: "test", StartedAt: time.Unix(0, 0), AdapterSettingsSaver: saver}}
-	data := s.buildSettingsData()
-	for _, a := range data.Adapters {
-		if a.Name == "streams" {
-			if !strings.HasPrefix(a.Hint, "PULL") || !strings.Contains(a.Hint, "CHANNELS") {
-				t.Errorf("streams hint = %q, want PULL · N CHANNELS prefix", a.Hint)
-			}
-		}
-	}
-}
-
 // TestSettingsDataFromConfig_PopulatesAdaptersInProductionPath pins the fix
 // for the Tasks 17-19 bug: the production drawer-render path runs through the
 // PACKAGE-level settingsDataFromConfig (via idleSnapshot / snapshotFromStatusView),
@@ -971,8 +804,5 @@ func TestSettingsData_URLPanePopulatesWidgets(t *testing.T) {
 	}
 	if !urlPane.HasCookieStore || urlPane.Cookie == nil || !urlPane.Cookie.Loaded || urlPane.Cookie.Bytes != 64 {
 		t.Errorf("cookie data = %+v", urlPane.Cookie)
-	}
-	if urlPane.Hint != "PASTE-IN" {
-		t.Errorf("Hint = %q, want PASTE-IN", urlPane.Hint)
 	}
 }

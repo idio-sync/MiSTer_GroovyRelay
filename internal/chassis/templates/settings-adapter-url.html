@@ -1,47 +1,51 @@
-{{- define "settings-adapter-url" -}}
-<section class="settings-section source-card" data-adapter-section="url">
-  {{ template "source-card-head" (dict "Title" "URL" "Pane" .) }}
-  <div class="source-body" id="source-url-body" hidden>
-  {{ with fieldByKey .Fields "ytdlp_enabled" }}{{ template "adapter-field-row" (dict "Adapter" "url" "Field" . "Values" $.Values) }}{{ end }}
-  {{ if .HasHostEditor }}{{ template "url-host-editor" . }}{{ end }}
-  {{ with fieldByKey .Fields "ytdlp_format" }}{{ template "adapter-field-row" (dict "Adapter" "url" "Field" . "Values" $.Values) }}{{ end }}
-  {{ with fieldByKey .Fields "ytdlp_resolve_timeout_seconds" }}{{ template "adapter-field-row" (dict "Adapter" "url" "Field" . "Values" $.Values) }}{{ end }}
-  {{ if .HasCookieStore }}{{ template "url-cookies" . }}{{ end }}
+{{- define "settings-url" -}}
+<section class="settings-page" data-page="url" data-source data-adapter-section="url" aria-labelledby="page-url" hidden>
+  {{ template "settings-page-head" (dict "ID" "url" "Title" "Web links" "Pane" . "Desc" "Plays links you paste into INPUT on the front panel.") }}
+  <div class="settings-section">
+    <h3>Video sites</h3>
+    <div class="settings-rows">
+      {{ adapterRow . "ytdlp_enabled" }}
+      {{ if .HasHostEditor }}{{ template "url-host-editor" . }}{{ end }}
+      {{ if .HasCookieStore }}{{ template "url-cookies" . }}{{ end }}
+    </div>
   </div>
+  {{ template "settings-more" (dict "Title" "Format and timeout" "Rows" (moreRows .)) }}
 </section>
 {{- end -}}
 
 {{- define "url-host-editor" -}}
-<div class="field-row" data-host-editor="url">
-  <label>yt-dlp hosts <span class="help">Hosts that auto-route through yt-dlp. Curated default — add others at your own risk (they break frequently).</span></label>
-  <div class="tag-list" role="group" aria-label="yt-dlp hosts">
-    {{ range .Hosts }}
-    <span class="tag" data-host="{{ . }}">{{ . }}<button type="button" class="x" data-remove-host="{{ . }}" aria-label="Remove {{ . }}">✕</button></span>
-    {{ end }}
-    <button type="button" class="tag add" data-add-host>+ add host</button>
-    <span class="tag-add-form" data-host-add-form hidden>
-      <input class="field-input" data-host-add-input placeholder="example.com" aria-label="New yt-dlp host" autocomplete="off" spellcheck="false">
-      <button type="button" class="action-btn" data-host-add-confirm>Add</button>
-      <button type="button" class="action-btn ghost" data-host-add-cancel>Cancel</button>
-    </span>
+<div class="field-row" data-host-editor="url" data-key="hosts" data-words="yt-dlp hosts">
+  <div class="field-text"><span class="field-label">Sites</span><p class="help">Others can be added but break often.</p></div>
+  <div class="field-ctl">
+    <div class="tag-list" role="group" aria-label="Sites yt-dlp handles">
+      {{ range .Hosts }}
+      <span class="tag" data-host="{{ . }}">{{ . }}<button type="button" class="x" data-remove-host="{{ . }}" aria-label="Remove {{ . }}">{{ icon "close" }}</button></span>
+      {{ end }}
+      <button type="button" class="setup-key small" data-add-host>Add site</button>
+      <span class="tag-add-form" data-host-add-form hidden>
+        <input class="field-input" data-host-add-input placeholder="example.com" aria-label="New site" autocomplete="off" spellcheck="false">
+        <button type="button" class="setup-key small go" data-host-add-confirm>Add</button>
+        <button type="button" class="setup-key small" data-host-add-cancel>Cancel</button>
+      </span>
+    </div>
     <div class="widget-err" data-host-err role="alert" hidden></div>
+    <div class="field-msg"></div>
   </div>
-  <span class="scope hot">HOT</span>
 </div>
 {{- end -}}
 
 {{- define "url-cookies" -}}
-<div class="field-row" data-cookies="url">
-  <label>Cookies <span class="help">Paste Netscape cookies.txt for authenticated streams. Stored on disk; persists across restarts.</span></label>
-  <div class="cookies-form">
-    <textarea class="cookies-paste" data-cookies-text rows="5" spellcheck="false" autocomplete="off" aria-label="Netscape cookies.txt contents" placeholder="# Netscape HTTP Cookie File&#10;# (paste exported cookies.txt content here)"></textarea>
-    <div class="cookies-actions">
-      <button type="button" class="action-btn" data-cookies-save>Save cookies</button>
-      <button type="button" class="action-btn ghost" data-cookies-clear>Clear</button>
-      <span class="status-pill{{ if not .Cookie.Loaded }} dim{{ end }}" data-cookies-pill>{{ if .Cookie.Loaded }}{{ .Cookie.Bytes }} B · set {{ .Cookie.SetAt }}{{ else }}not loaded{{ end }}</span>
+<div class="field-row" data-cookies="url" data-key="cookies" data-words="login netscape">
+  <div class="field-text"><span class="field-label">Cookies</span><p class="help">For videos that need a login. Paste a Netscape cookies.txt; it is stored on disk.</p></div>
+  <div class="field-ctl">
+    <textarea class="field-input cookies-paste" data-cookies-text rows="4" spellcheck="false" autocomplete="off" aria-label="Contents of cookies.txt" placeholder="# Netscape HTTP Cookie File"></textarea>
+    <div class="field-line">
+      <button type="button" class="setup-key small" data-cookies-save>Save cookies</button>
+      <button type="button" class="setup-key small" data-cookies-clear>Clear</button>
+      <span class="field-unit" data-cookies-pill>{{ if .Cookie.Loaded }}{{ .Cookie.Bytes }} bytes saved {{ .Cookie.SetAt }}{{ else }}None saved{{ end }}</span>
     </div>
-    <div class="widget-err" data-cookies-err hidden></div>
+    <div class="widget-err" data-cookies-err role="alert" hidden></div>
+    <div class="field-msg"></div>
   </div>
-  <span class="scope hot">HOT</span>
 </div>
 {{- end -}}

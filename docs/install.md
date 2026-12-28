@@ -40,7 +40,7 @@ xattr -dr com.apple.quarantine /path/to/mister-groovy-relay-folder
 
 ## Local Files
 
-Local Files (off by default) browses named folders the bridge can read. Enable it in Settings, add one or more libraries, then cast a file from the Local Files browse drawer.
+Local Files (off by default) browses named folders the bridge can read. Turn it on in Setup → Local files, add one or more folders, then cast a file with **Browse files** there or **LOCAL FILES** on the front panel.
 
 For Docker, bind-mount media into the container and use the container path as the library root:
 

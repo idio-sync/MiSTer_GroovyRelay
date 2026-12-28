@@ -3,6 +3,7 @@ package chassis
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -535,11 +536,8 @@ func formatHistoryAge(now, lastPlayed time.Time) string {
 type SettingsData struct {
 	Open                          bool
 	Bridge                        config.BridgeConfig
+	Running                       config.BridgeConfig // what the bridge started with; Bridge is what is on disk
 	Errors                        map[string]string
-	AdapterCount                  int
-	SourceAdapterCount            int                    // Sources tab badge: AdapterCount minus the Streams catalog (own tab)
-	CatalogProviderCount          int                    // existing tab badge count from StreamsCatalogViewer
-	CatalogPaneProviderCount      int                    // 4C — len(CatalogProviders)
 	CatalogProviders              []CatalogProviderState // 4C
 	CatalogChannelCount           int                    // 4C — sum across CatalogProviders
 	DirectStreamHLSBufferDisabled bool                   // 4C — true iff every Live provider has hls_buffer_disabled
@@ -560,9 +558,9 @@ type SettingsData struct {
 // for adapters that expose a link/pairing flow (Plex, Jellyfin).
 type AdapterPaneData struct {
 	Name      string
-	Hint      string
 	Fields    []adapters.FieldDef
 	Values    map[string]any
+	Running   map[string]any // Values as they were when the bridge started
 	Providers []AdapterProviderRow
 	Linkable  bool     // 4E — render the Account sub-section for this pane
 	LinkView  LinkView // 4E — valid only when Linkable is true
@@ -587,46 +585,13 @@ type AdapterProviderRow struct {
 	CatalogRefreshHours int
 }
 
-// buildSettingsData composes the chassis-rendered settings drawer state
-// from a bridge config, the adapter registry, the streams catalog
-// viewer, and an optional CatalogSettingsManager. AUX is excluded from
-// AdapterCount: it is a hardware-button surface, not a configurable
-// adapter in the Settings UI sense.
-func buildSettingsData(
-	bridge config.BridgeConfig,
-	registry *adapters.Registry,
-	catalog adapters.StreamsCatalogViewer,
-	catalogManager CatalogSettingsManager,
-) SettingsData {
-	adapterCount := 0
-	sourceCount := 0
-	if registry != nil {
-		for _, a := range registry.List() {
-			if a.Name() == "aux" {
-				continue
-			}
-			adapterCount++
-			// Streams renders on its own tab beside the channel providers.
-			if a.Name() != "streams" {
-				sourceCount++
-			}
-		}
-	}
-	catalogProviderCount := 0
-	if catalog != nil {
-		catalogProviderCount = len(catalog.Catalog())
-	}
-	out := SettingsData{
-		Bridge:               bridge,
-		Errors:               map[string]string{},
-		AdapterCount:         adapterCount,
-		SourceAdapterCount:   sourceCount,
-		CatalogProviderCount: catalogProviderCount,
-	}
+// buildSettingsData composes the setup screen's state from a bridge config
+// and an optional CatalogSettingsManager.
+func buildSettingsData(bridge config.BridgeConfig, catalogManager CatalogSettingsManager) SettingsData {
+	out := SettingsData{Bridge: bridge, Errors: map[string]string{}}
 	if catalogManager != nil {
 		providers := catalogManager.Providers()
 		out.CatalogProviders = providers
-		out.CatalogPaneProviderCount = len(providers)
 		channelTotal := 0
 		liveCount := 0
 		liveDisabledCount := 0
@@ -773,6 +738,24 @@ func buildCatalogData(cat []adapters.CatalogProvider, presets [12]adapters.Prese
 	return data
 }
 
+// settingsAdapterNames are the adapters with a settings pane.
+var settingsAdapterNames = []string{"dlna", "spotify", "airplay", "torrent", "streams", "plex", "jellyfin", "url", "localfiles"}
+
+// adapterValues reads every adapter's current settings. New calls it once at
+// startup: a later difference is a change still waiting for a restart.
+func adapterValues(saver AdapterSettingsSaver) map[string]map[string]any {
+	if saver == nil {
+		return nil
+	}
+	out := map[string]map[string]any{}
+	for _, name := range settingsAdapterNames {
+		if values, ok := saver.Current(name); ok {
+			out[name] = maps.Clone(values)
+		}
+	}
+	return out
+}
+
 // settingsDataFromConfig reads the bridge config from the BridgeSettingsSaver
 // when wired (production), or falls back to startup cfg.Bridge for offline
 // tests / nil-saver render paths. It is the single production entry point for
@@ -785,7 +768,8 @@ func settingsDataFromConfig(cfg Config) SettingsData {
 	if cfg.BridgeSaver != nil {
 		bridge = cfg.BridgeSaver.Current()
 	}
-	data := buildSettingsData(bridge, cfg.Registry, cfg.StreamsCatalogViewer, cfg.CatalogManager)
+	data := buildSettingsData(bridge, cfg.CatalogManager)
+	data.Running = cfg.Bridge
 	if !cfg.StartedAt.IsZero() {
 		data.BootStamp = cfg.StartedAt.UnixNano()
 	}
@@ -794,23 +778,22 @@ func settingsDataFromConfig(cfg Config) SettingsData {
 	// so 4A/4B/4C configs (no saver wired) leave data.Adapters nil, preserving
 	// the prior package-builder behavior exactly.
 	if saver := cfg.AdapterSettingsSaver; saver != nil {
-		for _, name := range []string{"dlna", "spotify", "airplay", "torrent", "streams", "plex", "jellyfin", "url", "localfiles"} {
+		for _, name := range settingsAdapterNames {
 			fields, ok := saver.Fields(name)
 			if !ok {
 				continue
 			}
 			values, _ := saver.Current(name)
 			pane := AdapterPaneData{
-				Name:   name,
-				Hint:   buildAdapterHint(cfg, name, values),
-				Fields: fields,
-				Values: values,
+				Name:    name,
+				Fields:  fields,
+				Values:  values,
+				Running: cfg.runningAdapterValues[name],
 			}
 			if name == "streams" {
 				pane.Providers = buildStreamsProviderRows(cfg)
 			}
 			if name == "url" {
-				pane.Hint = "PASTE-IN"
 				if he := cfg.AdapterHostEditor; he != nil {
 					if hosts, ok := he.Hosts("url"); ok {
 						pane.HasHostEditor = true
@@ -826,7 +809,6 @@ func settingsDataFromConfig(cfg Config) SettingsData {
 				}
 			}
 			if name == "localfiles" {
-				pane.Hint = "LOCAL DISK"
 				if le := cfg.LocalFilesLibraryEditor; le != nil {
 					pane.HasLibraryEditor = true
 					pane.Libraries = le.Libraries()
@@ -852,44 +834,6 @@ func settingsDataFromConfig(cfg Config) SettingsData {
 // single-entry-point intent and existing test callers.
 func (s *Server) buildSettingsData() SettingsData {
 	return settingsDataFromConfig(s.cfg)
-}
-
-// buildAdapterHint returns the section-header subtitle for each adapter pane.
-// DLNA, plex, and jellyfin reflect the enabled state (LISTENING/DISABLED),
-// torrent is a static protocol tag, and streams sums provider channel counts
-// from CatalogManager. Returns "" for any unknown adapter name
-// (forward-compatible).
-func buildAdapterHint(cfg Config, name string, values map[string]any) string {
-	switch name {
-	case "dlna":
-		if v, _ := values["enabled"].(bool); v {
-			return "PUSH · LISTENING"
-		}
-		return "PUSH · DISABLED"
-	case "torrent":
-		return "PASTE-IN · BT"
-	case "streams":
-		n := 0
-		if cfg.CatalogManager != nil {
-			for _, p := range cfg.CatalogManager.Providers() {
-				n += p.ChannelCount
-			}
-		}
-		return fmt.Sprintf("PULL · %d CHANNELS", n)
-	case "localfiles":
-		return "LOCAL DISK"
-	case "plex":
-		if v, _ := values["enabled"].(bool); v {
-			return "CAST · LISTENING"
-		}
-		return "CAST · DISABLED"
-	case "jellyfin", "spotify", "airplay":
-		if v, _ := values["enabled"].(bool); v {
-			return "CAST · LISTENING"
-		}
-		return "CAST · DISABLED"
-	}
-	return ""
 }
 
 // buildStreamsProviderRows projects 4C's CatalogManager.Providers()

@@ -136,6 +136,7 @@
     aux: 'PRESS TO START CAPTURE',
   };
   const SETUP_HINT = 'PRESS AGAIN FOR SETUP';
+  const AUX_HINT = 'SET IN CONFIG.TOML'; // AUX has no setup page
   let armedID = '';
   let armTimer = null;
 
@@ -150,29 +151,24 @@
   function inputInfo(el) {
     const id = el.getAttribute('data-source-id') || '';
     const label = lampLabel(el);
+    const setup = id !== 'aux';
+    const hint = setup ? SETUP_HINT : AUX_HINT;
     if (el.classList.contains('issue')) {
       const detail = (el.dataset.lastError || 'CHECK SETUP').toUpperCase();
-      return { lines: [label, `ISSUE: ${detail}`, SETUP_HINT], setup: true };
+      return { lines: [label, `ISSUE: ${detail}`, hint], setup };
     }
     if (el.classList.contains('casting')) {
       return { lines: [label, 'ON AIR', ''], setup: false };
     }
     if (el.classList.contains('configured-idle')) {
-      return { lines: [label, `READY · ${HINTS[id] || 'CAST FROM ITS APP'}`, SETUP_HINT], setup: true };
+      return { lines: [label, `READY · ${HINTS[id] || 'CAST FROM ITS APP'}`, hint], setup };
     }
-    return { lines: [label, 'NOT CONFIGURED', SETUP_HINT], setup: true };
+    return { lines: [label, 'NOT CONFIGURED', hint], setup };
   }
 
   function openSetup(id) {
-    document.body.classList.add('settings-open');
-    const section = document.querySelector(`[data-adapter-section="${id === 'input' ? 'url' : id}"]`);
-    // The section says which tab it lives on (STREAMS has one of its own).
-    const pane = section && section.closest('.settings-pane');
-    const tab = document.querySelector(`.settings-tab[data-tab="${pane ? pane.dataset.pane : 'sources'}"]`);
-    if (tab && typeof tab.click === 'function') tab.click();
-    if (section && typeof section.scrollIntoView === 'function') {
-      section.scrollIntoView({ block: 'start' });
-    }
+    const settings = window.Chassis.settings;
+    if (settings && settings.open) settings.open(id);
   }
 
   function onKey(el) {

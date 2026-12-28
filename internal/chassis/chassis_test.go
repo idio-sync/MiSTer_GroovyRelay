@@ -319,6 +319,10 @@ func TestIdleSnapshot_AllFieldsPopulated(t *testing.T) {
 				UI:         config.UIConfig{HTTPPort: 32500},
 				Visualizer: config.VisualizerConfig{Mode: config.VisualizerModeStereoScope},
 			},
+			Running: config.BridgeConfig{
+				UI:         config.UIConfig{HTTPPort: 32500},
+				Visualizer: config.VisualizerConfig{Mode: config.VisualizerModeStereoScope},
+			},
 			Errors: map[string]string{},
 			// Restart-pending list key: identifies this bridge process.
 			BootStamp: cfg.StartedAt.UnixNano(),
@@ -977,29 +981,6 @@ func TestHandleIndex_IncludesEveryPartialMarker(t *testing.T) {
 	}
 	if strings.Contains(body, `<!-- chassis:masthead -->`) {
 		t.Errorf("body should not render separate masthead chrome")
-	}
-}
-
-func TestHandleIndex_SettingsDrawerSitsBelowTransport(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	req := httptest.NewRequest(http.MethodGet, "/ui", nil)
-	rr := httptest.NewRecorder()
-
-	s.handleIndex(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
-	}
-	body := rr.Body.String()
-	transportIdx := strings.Index(body, `<!-- chassis:transport -->`)
-	settingsIdx := strings.Index(body, `<!-- chassis:settings-drawer -->`)
-	audioIdx := strings.Index(body, `<!-- chassis:audio-strip -->`)
-	if transportIdx < 0 || settingsIdx < 0 || audioIdx < 0 {
-		t.Fatalf("missing transport/settings/audio markers")
-	}
-	if !(transportIdx < settingsIdx && settingsIdx < audioIdx) {
-		t.Fatalf("settings drawer should render as the transport service door before audio strip; transport=%d settings=%d audio=%d", transportIdx, settingsIdx, audioIdx)
 	}
 }
 
@@ -3762,24 +3743,6 @@ func TestTemplateHelpers_ErrOf(t *testing.T) {
 	}
 }
 
-func TestTemplateHelpers_SettingsScopeLabel(t *testing.T) {
-	t.Parallel()
-	if got := settingsScopeLabelHelper("hot"); got != "HOT" {
-		t.Errorf("got %q, want HOT", got)
-	}
-	if got := settingsScopeLabelHelper("reboot"); got != "REBOOT" {
-		t.Errorf("got %q, want REBOOT", got)
-	}
-}
-
-func TestTemplateHelpers_Stub(t *testing.T) {
-	t.Parallel()
-	got := stubHelper("pipeline", "Pipeline", "4B")
-	if got.ID != "pipeline" || got.Title != "Pipeline" || got.Spec != "4B" {
-		t.Errorf("got %+v", got)
-	}
-}
-
 func TestFieldHelper_TextWithValue(t *testing.T) {
 	t.Parallel()
 	html := fieldHelper(map[string]any{
@@ -3794,8 +3757,7 @@ func TestFieldHelper_TextWithValue(t *testing.T) {
 		`class="field-row"`,
 		`name="mister_host"`,
 		`value="192.168.1.42"`,
-		`has-value`,
-		`class="scope reboot"`,
+		`data-scope="reboot"`,
 		`>Host`,
 	}
 	for _, want := range checks {
@@ -3824,17 +3786,16 @@ func TestFieldHelper_ControlsAreLabelled(t *testing.T) {
 			t.Parallel()
 			s := string(fieldHelper(tc.args))
 			for _, want := range []string{
-				`<label for="` + tc.id + `">`,
+				`<label class="field-label" for="` + tc.id + `" id="` + tc.id + `-l">`,
 				`id="` + tc.id + `"`,
 				`aria-labelledby="` + tc.id + `-l"`,
-				`<span id="` + tc.id + `-l">`,
 			} {
 				if !strings.Contains(s, want) {
 					t.Errorf("missing %q in:\n%s", want, s)
 				}
 			}
 			if _, hasHelp := tc.args["Help"]; hasHelp {
-				if !strings.Contains(s, `aria-describedby="`+tc.id+`-h"`) || !strings.Contains(s, `class="help" id="`+tc.id+`-h"`) {
+				if !strings.Contains(s, `aria-describedby="`+tc.id+`-h `) || !strings.Contains(s, `class="help" id="`+tc.id+`-h"`) {
 					t.Errorf("help text not wired as description:\n%s", s)
 				}
 			}
@@ -3842,15 +3803,12 @@ func TestFieldHelper_ControlsAreLabelled(t *testing.T) {
 	}
 }
 
-func TestFieldHelper_TextEmptyHasNoHasValueClass(t *testing.T) {
+func TestFieldHelper_PlaceholderShowsWhenEmpty(t *testing.T) {
 	t.Parallel()
 	html := fieldHelper(map[string]any{
 		"Name": "host_ip", "Type": "text", "Label": "Host IP",
 		"Value": "", "Scope": "reboot", "Placeholder": "auto-detect",
 	})
-	if strings.Contains(string(html), "has-value") {
-		t.Errorf("empty value should not have .has-value class:\n%s", html)
-	}
 	if !strings.Contains(string(html), `placeholder="auto-detect"`) {
 		t.Errorf("missing placeholder:\n%s", html)
 	}
@@ -3882,17 +3840,6 @@ func TestFieldHelper_Password(t *testing.T) {
 	})
 	if !strings.Contains(string(html), `type="password"`) {
 		t.Errorf("missing type=password")
-	}
-}
-
-func TestFieldHelper_Path(t *testing.T) {
-	t.Parallel()
-	html := fieldHelper(map[string]any{
-		"Name": "data_dir", "Type": "path", "Label": "Data dir",
-		"Value": "", "Scope": "reboot", "Placeholder": "auto",
-	})
-	if !strings.Contains(string(html), `class="field-input path`) {
-		t.Errorf("missing field-input.path class")
 	}
 }
 
@@ -3962,61 +3909,6 @@ func TestFieldHelper_HelpText(t *testing.T) {
 	}
 }
 
-func TestSettingsDrawerTemplate_RendersFiveTabsAndNoticeSlot(t *testing.T) {
-	t.Parallel()
-	tmpl := parseTemplatesForTest(t)
-	data := SettingsData{
-		Bridge:               config.BridgeConfig{},
-		Errors:               map[string]string{},
-		AdapterCount:         7,
-		SourceAdapterCount:   6,
-		CatalogProviderCount: 3,
-	}
-	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "settings-drawer", data); err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	s := buf.String()
-	for _, want := range []string{
-		// Task-grouped tabs (settings IA regroup): MiSTer link, picture and
-		// sound, media sources, the streams catalog, and the bridge itself.
-		`data-tab="mister"`,
-		`data-tab="av"`,
-		`data-tab="sources"`,
-		`<span class="badge">6</span>`,
-		`data-tab="streams"`,
-		`<span class="badge">3</span>`,
-		`data-tab="system"`,
-		`id="settings-close"`,
-		`class="settings-notice"`,
-		`aria-live="polite"`,
-		`hidden`,
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("missing %q in rendered drawer", want)
-		}
-	}
-}
-
-func TestSettingsDrawerCSS_AllowsLongPanesToScroll(t *testing.T) {
-	t.Parallel()
-	cssBytes, err := chassisStaticFS.ReadFile("static/chassis.css")
-	if err != nil {
-		t.Fatalf("ReadFile chassis.css: %v", err)
-	}
-	css := string(cssBytes)
-	for _, want := range []string{
-		"grid-template-rows: auto auto minmax(0, 1fr);",
-		"max-height: min(1600px, calc(100dvh - 48px));",
-		"body.receiver .settings-body {\n  min-height: 0;\n  overflow-y: auto;",
-		"overscroll-behavior: contain;",
-	} {
-		if !strings.Contains(css, want) {
-			t.Errorf("settings drawer CSS missing scroll contract %q", want)
-		}
-	}
-}
-
 func TestSettingsDrawerTemplate_NetworkPaneRendersAllFields(t *testing.T) {
 	t.Parallel()
 	tmpl := parseTemplatesForTest(t)
@@ -4061,48 +3953,6 @@ func TestSettingsDrawerTemplate_NetworkPaneRendersAllFields(t *testing.T) {
 	}
 }
 
-func TestSettingsDrawerTemplate_NetworkPaneFieldRowHasScope(t *testing.T) {
-	t.Parallel()
-	tmpl := parseTemplatesForTest(t)
-	data := SettingsData{Bridge: config.BridgeConfig{}, Errors: map[string]string{}}
-	var buf bytes.Buffer
-	_ = tmpl.ExecuteTemplate(&buf, "settings-drawer", data)
-	s := buf.String()
-	if !strings.Contains(s, `class="scope reboot"`) {
-		t.Errorf("missing REBOOT scope badge")
-	}
-	if !strings.Contains(s, `class="scope hot"`) {
-		t.Errorf("missing HOT scope badge")
-	}
-}
-
-func TestSettingsDrawerTemplate_StubPanesRenderSpecLabels(t *testing.T) {
-	t.Parallel()
-	tmpl := parseTemplatesForTest(t)
-	data := SettingsData{Errors: map[string]string{}}
-	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "settings-drawer", data); err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	s := buf.String()
-
-	// pipeline, advanced, catalog, and adapters are now real panes. Plex and
-	// Jellyfin are real sections as of 4E; URL is real as of 4F — no stubs remain.
-	if strings.Contains(s, "Spec 4F") {
-		t.Errorf("Spec 4F stub still present; URL adapter has a real section now")
-	}
-	if strings.Contains(s, "Spec 4E") {
-		t.Errorf("Spec 4E stub still present; Plex and Jellyfin have real sections now")
-	}
-
-	// Real panes must be present.
-	for _, pane := range []string{"mister", "av", "sources", "streams", "system"} {
-		if !strings.Contains(s, fmt.Sprintf(`data-pane="%s"`, pane)) {
-			t.Errorf("missing pane %q in drawer", pane)
-		}
-	}
-}
-
 func TestTransportTemplate_GearButtonHasSettingsToggle(t *testing.T) {
 	t.Parallel()
 	tmpl := parseTemplatesForTest(t)
@@ -4133,72 +3983,6 @@ func TestShellTemplate_IncludesSettingsDrawerScript(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, "settings-drawer.js") {
 		t.Errorf("shell template missing settings-drawer.js <script> tag")
-	}
-}
-
-func TestSettingsDrawerJS_IsServedAsStaticFile(t *testing.T) {
-	t.Parallel()
-	b, err := chassisStaticFS.ReadFile("static/settings-drawer.js")
-	if err != nil {
-		t.Fatalf("read settings-drawer.js: %v", err)
-	}
-	// Smoke check: file is non-empty and the IIFE pattern is in place.
-	if len(b) < 100 {
-		t.Errorf("settings-drawer.js is suspiciously short: %d bytes", len(b))
-	}
-	if !bytes.Contains(b, []byte("settings-open")) {
-		t.Errorf("settings-drawer.js does not reference the settings-open class")
-	}
-	if !bytes.Contains(b, []byte("data-tab")) {
-		t.Errorf("settings-drawer.js does not reference data-tab attribute")
-	}
-}
-
-func TestChassisCSS_HasSettingsInteriorRules(t *testing.T) {
-	t.Parallel()
-	css, err := chassisStaticFS.ReadFile("static/chassis.css")
-	if err != nil {
-		t.Fatalf("read chassis.css: %v", err)
-	}
-	wantSelectors := []string{
-		".field-row",
-		".field-input",
-		".field-input.has-value",
-		".field-input.num",
-		".field-input.path",
-		".switch",
-		".switch.on",
-		".switch::before",
-		".action-btn",
-		".action-btn.primary",
-		".action-result",
-		".action-result.shown",
-		".action-result.ok",
-		".action-result.err",
-		".scope",
-		".scope.hot",
-		".scope.next",
-		".scope.recast",
-		".scope.reboot",
-		".field-row.has-err",
-		".field-row .field-err",
-		".field-row .row-end",
-		".settings-notice",
-		".settings-notice.ok",
-		".settings-notice.err",
-		// Drawer chrome: section card, hint, tab badge, spacer, close.
-		".settings-section",
-		".settings-section.wide",
-		".settings-section h4 .hint",
-		".settings-tab .badge",
-		".settings-tab.active .badge",
-		".settings-spacer",
-		".settings-close",
-	}
-	for _, sel := range wantSelectors {
-		if !bytes.Contains(css, []byte(sel)) {
-			t.Errorf("chassis.css missing selector %q", sel)
-		}
 	}
 }
 
@@ -4339,39 +4123,6 @@ func TestFieldHelper_PasswordEmptyValueAndPlaceholder(t *testing.T) {
 	if !strings.Contains(html, "••••••••") {
 		t.Errorf("missing placeholder dots in: %s", html)
 	}
-	// Phase 4A's password branch auto-applied has-value; 4B does not.
-	if strings.Contains(html, "has-value") {
-		t.Errorf("unexpected has-value class on empty password input: %s", html)
-	}
-}
-
-func TestFieldHelper_SkipEmptyEmitsDataAttribute(t *testing.T) {
-	t.Parallel()
-	html := string(fieldHelper(map[string]any{
-		"Name":      "mister_ssh_password",
-		"Type":      "password",
-		"Label":     "SSH password",
-		"Value":     "",
-		"SkipEmpty": true,
-		"Scope":     "hot",
-	}))
-	if !strings.Contains(html, `data-skip-empty="true"`) {
-		t.Errorf("expected data-skip-empty=true attr, got: %s", html)
-	}
-}
-
-func TestFieldHelper_SkipEmptyDefaultsOff(t *testing.T) {
-	t.Parallel()
-	html := string(fieldHelper(map[string]any{
-		"Name":  "mister_ssh_user",
-		"Type":  "text",
-		"Label": "SSH user",
-		"Value": "root",
-		"Scope": "hot",
-	}))
-	if strings.Contains(html, `data-skip-empty`) {
-		t.Errorf("unexpected data-skip-empty attr on text field: %s", html)
-	}
 }
 
 func TestFieldHelper_SwitchIncludesNameForErrorPainting(t *testing.T) {
@@ -4448,8 +4199,8 @@ func TestSettingsAVAndMisterTemplates_RenderAllFields(t *testing.T) {
 		},
 		Errors: map[string]string{},
 	}
-	// Video/audio render on the Video & Audio tab; the SSH control path
-	// moved beside the connection fields on the MiSTer tab.
+	// Picture and sound share a template; SSH sits with the connection
+	// fields on the MiSTer page.
 	var buf bytes.Buffer
 	for _, name := range []string{"settings-av", "settings-mister"} {
 		if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
@@ -4458,31 +4209,30 @@ func TestSettingsAVAndMisterTemplates_RenderAllFields(t *testing.T) {
 	}
 	html := buf.String()
 	required := []string{
-		`data-pane="av"`,
-		`data-pane="mister"`,
+		`data-page="picture"`,
+		`data-page="sound"`,
+		`data-page="mister"`,
 		`name="video_modeline"`,
-		`name="video_interlace_field_order"`,
-		`name="video_aspect_mode"`,
-		`name="video_interlace_filter"`,
-		`name="video_picture_h_size" value="100" min="80" max="100" step="0.5"`, // unset size renders 100%
+		`data-field="video_interlace_field_order"`,
+		`data-field="video_aspect_mode"`,
+		`data-field="video_interlace_filter"`,
+		` min="80" max="100" step="0.5"`, // unset size renders 100%
 		`name="video_picture_v_size" value="100"`,
-		`name="video_picture_h_offset" value="0" min="-72" max="72" step="1"`,
-		`name="video_picture_v_offset" value="0" min="-28" max="28" step="1"`,
+		` min="-72" max="72" step="1"`,
+		` min="-28" max="28" step="1"`,
 		`name="video_codec"`, // select renders name=, not data-field=
 		`name="video_nlc_near"`,
 		`name="video_nlc_pack"`,
 		`data-field="video_delta_lz4_enabled"`,
-		`name="audio_sample_rate"`,
-		`name="audio_channels"`,
+		`data-field="audio_sample_rate"`,
+		`data-field="audio_channels"`,
 		`name="mister_ssh_user"`,
 		`name="mister_ssh_password"`,
 		`id="launch-core-btn"`,
 		`id="launch-core-result"`,
-		`<span class="scope hot">HOT</span>`,       // interlace + ssh_user + ssh_password
-		`<span class="scope recast">RECAST</span>`, // most other video/audio fields
-		`>Bottom field first (BFF)<`,               // plain-language field order
-		`data-skip-empty="true"`,
-		`••••••••`, // placeholder for stored password
+		`data-stops="any"`, // saving most of these ends the cast
+		`Bottom first`,     // plain-language field order
+		`••••••••`,         // placeholder for stored password
 	}
 	for _, sub := range required {
 		if !strings.Contains(html, sub) {
@@ -4520,8 +4270,7 @@ func TestSettingsHLSBufferAndSystemTemplates_RenderAllFields(t *testing.T) {
 		},
 		Errors: map[string]string{},
 	}
-	// The HLS buffer renders on the Streams tab beside the providers that
-	// use it; logging stays with the bridge on the System tab.
+	// The live buffer has its own page; logging stays with the bridge.
 	var buf bytes.Buffer
 	for _, name := range []string{"settings-hls-buffer", "settings-system"} {
 		if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
@@ -4530,7 +4279,8 @@ func TestSettingsHLSBufferAndSystemTemplates_RenderAllFields(t *testing.T) {
 	}
 	html := buf.String()
 	required := []string{
-		`data-pane="system"`,
+		`data-page="buffer"`,
+		`data-page="system"`,
 		`data-catalog-direct-hls`,
 		`data-field="hls_enabled"`, // switch
 		`name="hls_live_edge_segments"`,
@@ -4563,57 +4313,9 @@ func TestSettingsHLSBufferAndSystemTemplates_RenderAllFields(t *testing.T) {
 	}
 }
 
-func TestSettingsDrawer_PipelineAndAdvancedReplaceStubs(t *testing.T) {
-	t.Parallel()
-	tmpl, err := parseTemplates()
-	if err != nil {
-		t.Fatalf("parseTemplates: %v", err)
-	}
-	data := SettingsData{
-		Bridge: config.BridgeConfig{
-			Video:     config.VideoConfig{Modeline: "NTSC_480i", InterlaceFieldOrder: "bff", AspectMode: "auto"},
-			Audio:     config.AudioConfig{SampleRate: 48000, Channels: 2},
-			MiSTer:    config.MisterConfig{SSHUser: "root"},
-			HLSBuffer: config.HLSBufferConfig{Enabled: true, LiveEdgeSegments: 3, StartSegments: 2, MaxCachedSegments: 6, MaxCacheBytes: 268435456, MaxPlaylistBytes: 1048576, MaxSegmentBytes: 52428800, SegmentTimeoutSeconds: 10, PlaylistTimeoutSeconds: 10, MaxVariantHeight: 720, StaleCacheReapHours: 24},
-		},
-		Errors: map[string]string{},
-	}
-	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "settings-drawer", data); err != nil {
-		t.Fatalf("ExecuteTemplate: %v", err)
-	}
-	html := buf.String()
-
-	// Drawer should contain the real video, MiSTer, streams and system markers.
-	for _, sub := range []string{
-		`data-pane="av"`,
-		`name="video_modeline"`,
-		`data-pane="mister"`,
-		`id="launch-core-btn"`,
-		`data-pane="streams"`,
-		`data-pane="system"`,
-		`name="hls_live_edge_segments"`,
-		`data-field="logging_debug"`,
-	} {
-		if !strings.Contains(html, sub) {
-			t.Errorf("missing %q in drawer HTML", sub)
-		}
-	}
-
-	// Stub placeholders must be gone for Pipeline, Advanced, and Catalog
-	// (still present for Adapters only).
-	if strings.Contains(html, "Spec 4B — implementation in progress") {
-		t.Errorf("drawer still contains 4B stub placeholder text")
-	}
-	if strings.Contains(html, "Spec 4C — implementation in progress") {
-		t.Errorf("drawer still contains 4C stub placeholder text")
-	}
-}
-
 func TestRenderCatalogPane_ProvidersRendered(t *testing.T) {
 	data := SettingsData{
-		CatalogPaneProviderCount: 3,
-		CatalogChannelCount:      90,
+		CatalogChannelCount: 90,
 		CatalogProviders: []CatalogProviderState{
 			{ID: "mtv-rewind", DisplayName: "MTV Rewind", BadgeLabel: "MTV", BadgeClass: "",
 				Origin: "wantmymtv.vercel.app", Kind: "youtube-channel-json",
@@ -4631,16 +4333,11 @@ func TestRenderCatalogPane_ProvidersRendered(t *testing.T) {
 	html := renderCatalogPane(t, data)
 
 	wantContains := []string{
-		`data-pane="streams"`,
-		`3 PROVIDERS · 90 CHANNELS`,
+		`data-page="streams" data-source data-adapter-section="streams" data-channels="90"`,
 		`data-catalog-provider="mtv-rewind"`,
 		`data-catalog-field="enabled"`,
-		`data-catalog-direct-hls`,
-		`wantmymtv.vercel.app · youtube-channel-json`,
-		`<code>1stday</code>`,
-		`73 CH`,
+		`73 channels, wantmymtv.vercel.app`,
 		`data-catalog-provider="toonami-aftermath"`,
-		`<span class="scope recast">RECAST</span>`,
 	}
 	for _, want := range wantContains {
 		if !strings.Contains(html, want) {
@@ -4655,23 +4352,9 @@ func TestRenderCatalogPane_ProvidersRendered(t *testing.T) {
 	}
 }
 
-func TestRenderCatalogPane_DefaultChannelOmittedWhenEmpty(t *testing.T) {
-	data := SettingsData{
-		CatalogProviders: []CatalogProviderState{
-			{ID: "toonami-aftermath", BadgeLabel: "TNAM", BadgeClass: "toonami",
-				Origin: "api.toonamiaftermath.com", Kind: "direct-streams",
-				DefaultChannel: "", ChannelCount: 4, Live: true},
-		},
-	}
-	html := renderCatalogPane(t, data)
-	if strings.Contains(html, `default: <code>`) {
-		t.Errorf("expected no `default:` segment when DefaultChannel is empty; got: %s", html)
-	}
-}
-
-func TestRenderCatalogPane_EmptyOriginOmitsLeadingSeparator(t *testing.T) {
+func TestRenderCatalogPane_EmptyOriginLeavesNoSeparator(t *testing.T) {
 	// When Origin is empty (a provider whose BaseURL/PlaylistURL fail to parse),
-	// the stat line must not begin with a dangling " · " separator — Kind leads.
+	// the count stands alone, with no dangling comma.
 	data := SettingsData{
 		CatalogProviders: []CatalogProviderState{
 			{ID: "x", DisplayName: "X", BadgeLabel: "X", Origin: "", Kind: "direct-streams",
@@ -4679,22 +4362,18 @@ func TestRenderCatalogPane_EmptyOriginOmitsLeadingSeparator(t *testing.T) {
 		},
 	}
 	html := renderCatalogPane(t, data)
-	if !strings.Contains(html, `<div class="stat">direct-streams`) {
-		t.Errorf("empty Origin should make the stat line start with Kind (no leading separator); got: %s", html)
+	if !strings.Contains(html, `<p class="help">1 channel</p>`) {
+		t.Errorf("empty Origin should leave just the count; got: %s", html)
 	}
 }
 
-func TestRenderCatalogPane_EmptyProvidersStillRendersHLSSection(t *testing.T) {
+func TestRenderBufferPage_DirectStreamSwitchNeedsNoProviders(t *testing.T) {
 	data := SettingsData{
-		CatalogPaneProviderCount: 0,
-		CatalogChannelCount:      0,
-		CatalogProviders:         nil,
+		CatalogChannelCount: 0,
+		CatalogProviders:    nil,
 	}
-	html := renderCatalogPane(t, data)
-	if !strings.Contains(html, `0 PROVIDERS · 0 CHANNELS`) {
-		t.Errorf("expected `0 PROVIDERS · 0 CHANNELS` heading; got: %s", html)
-	}
-	if !strings.Contains(html, `Skip for direct-stream providers`) {
+	html := renderDrawer(t, data)
+	if !strings.Contains(html, `Skip for direct streams`) {
 		t.Errorf("direct-stream HLS override should still render when no providers; got: %s", html)
 	}
 }
@@ -4712,22 +4391,21 @@ func renderCatalogPane(t *testing.T, data SettingsData) string {
 	return buf.String()
 }
 
-func TestRenderSystemPane_MaintenanceRestoreDefaults(t *testing.T) {
+func TestRenderSystemPane_ResetIsLast(t *testing.T) {
 	data := SettingsData{Bridge: config.BridgeConfig{}}
 	html := renderSystemPane(t, data)
 
 	wantContains := []string{
-		`<h4>Maintenance</h4>`,
+		`<h3>Reset</h3>`,
 		`id="restore-defaults-row"`,
 		`id="restore-defaults-btn"`,
-		`⚠ Reset…`,
+		`>Reset…</button>`,
 		`id="restore-defaults-result"`,
-		`<span class="scope reboot">REBOOT</span>`,
 		`config.toml`,
 	}
 	for _, want := range wantContains {
 		if !strings.Contains(html, want) {
-			t.Errorf("advanced pane HTML missing %q\n---\n%s\n---", want, html)
+			t.Errorf("system page HTML missing %q\n---\n%s\n---", want, html)
 		}
 	}
 }
@@ -4773,50 +4451,12 @@ func streamsTopLevelFieldsForTest() []adapters.FieldDef {
 	}
 }
 
-func TestSettingsAdaptersTemplate_RendersSixSections(t *testing.T) {
-	t.Parallel()
-	data := SettingsData{
-		Errors: map[string]string{},
-		Adapters: []AdapterPaneData{
-			{Name: "dlna", Hint: "PUSH · LISTENING", Fields: []adapters.FieldDef{
-				{Key: "enabled", Kind: adapters.KindBool, Label: "Enabled", ApplyScope: adapters.ScopeHotSwap},
-			}, Values: map[string]any{"enabled": true}},
-			{Name: "torrent", Hint: "PASTE-IN · BT", Fields: []adapters.FieldDef{
-				{Key: "enabled", Kind: adapters.KindBool, Label: "Enabled", ApplyScope: adapters.ScopeHotSwap},
-			}, Values: map[string]any{"enabled": false}},
-			{Name: "streams", Hint: "PULL · 0 CHANNELS", Fields: []adapters.FieldDef{
-				{Key: "enabled", Kind: adapters.KindBool, Label: "Enabled", ApplyScope: adapters.ScopeHotSwap},
-			}, Values: map[string]any{"enabled": true}},
-		},
-	}
-	s := renderDrawer(t, data)
-	// Sources render as collapsed cards titled by .source-name; the
-	// Streams catalog keeps a section header (trailing space before its
-	// hint span) on the Streams tab.
-	for _, want := range []string{
-		`class="source-name">Plex<`, `class="source-name">DLNA<`,
-		`class="source-name">URL<`, `class="source-name">Torrent<`,
-		`class="source-name">Jellyfin<`, ">Streams catalog ",
-		"PUSH ·", "PASTE-IN · BT", "PULL ·",
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("missing %q in rendered adapters pane", want)
-		}
-	}
-	// Plex, Jellyfin, and URL stubs are gone; real section templates are now in place.
-	for _, gone := range []string{"Spec 4E", "Spec 4F"} {
-		if strings.Contains(s, gone) {
-			t.Errorf("%q stub still present in rendered adapters pane", gone)
-		}
-	}
-}
-
 func TestSettingsAdapterSpotifyTemplate_RendersFields(t *testing.T) {
 	t.Parallel()
 	data := SettingsData{
 		Errors: map[string]string{},
 		Adapters: []AdapterPaneData{
-			{Name: "spotify", Hint: "CAST · LISTENING", Fields: []adapters.FieldDef{
+			{Name: "spotify", Fields: []adapters.FieldDef{
 				{Key: "enabled", Kind: adapters.KindBool, Label: "Enabled", ApplyScope: adapters.ScopeRestartCast},
 				{Key: "name", Kind: adapters.KindText, Label: "Device Name", ApplyScope: adapters.ScopeRestartCast},
 				{Key: "audio_output", Kind: adapters.KindEnum, Label: "Audio Output", Enum: []string{"monitor", "visual_only"}, ApplyScope: adapters.ScopeNextCast},
@@ -4832,13 +4472,12 @@ func TestSettingsAdapterSpotifyTemplate_RendersFields(t *testing.T) {
 	s := renderDrawer(t, data)
 	for _, want := range []string{
 		`data-adapter-section="spotify"`,
-		`class="source-name">Spotify Connect<`,
-		`id="source-spotify-body"`,
+		`tabindex="-1">Spotify</h2>`,
+		`id="fld-spotify-enabled"`,
 		`name="name"`,
-		`name="audio_output"`,
+		`id="fld-spotify-audio_output"`,
 		`name="pause_grace_seconds"`,
 		`data-adapter="spotify"`,
-		"CAST · LISTENING",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in rendered Spotify pane", want)
@@ -4851,7 +4490,7 @@ func TestSettingsAdapterAirPlayTemplate_RendersFields(t *testing.T) {
 	data := SettingsData{
 		Errors: map[string]string{},
 		Adapters: []AdapterPaneData{
-			{Name: "airplay", Hint: "CAST · DISABLED", Fields: []adapters.FieldDef{
+			{Name: "airplay", Fields: []adapters.FieldDef{
 				{Key: "enabled", Kind: adapters.KindBool, Label: "Enabled", ApplyScope: adapters.ScopeRestartCast},
 				{Key: "name", Kind: adapters.KindText, Label: "Speaker Name", ApplyScope: adapters.ScopeRestartCast},
 				{Key: "port", Kind: adapters.KindInt, Label: "RTSP Port", ApplyScope: adapters.ScopeRestartCast},
@@ -4861,11 +4500,10 @@ func TestSettingsAdapterAirPlayTemplate_RendersFields(t *testing.T) {
 	s := renderDrawer(t, data)
 	for _, want := range []string{
 		`data-adapter-section="airplay"`,
-		`class="source-name">AirPlay<`,
-		`id="source-airplay-body"`,
+		`tabindex="-1">AirPlay</h2>`,
+		`id="fld-airplay-enabled"`,
 		`name="port"`,
 		`data-adapter="airplay"`,
-		"CAST · DISABLED",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in rendered AirPlay pane", want)
@@ -4878,7 +4516,7 @@ func TestSettingsAdapterDLNATemplate_RendersFields(t *testing.T) {
 	data := SettingsData{
 		Errors: map[string]string{},
 		Adapters: []AdapterPaneData{
-			{Name: "dlna", Hint: "PUSH · LISTENING", Fields: []adapters.FieldDef{
+			{Name: "dlna", Fields: []adapters.FieldDef{
 				{Key: "enabled", Kind: adapters.KindBool, Label: "Enabled", ApplyScope: adapters.ScopeHotSwap},
 				{Key: "device_name", Kind: adapters.KindText, Label: "Device name", ApplyScope: adapters.ScopeRestartBridge},
 				{Key: "autoplay_on_set_uri", Kind: adapters.KindBool, Label: "Autoplay on SetAVTransportURI", ApplyScope: adapters.ScopeHotSwap},
@@ -4897,10 +4535,8 @@ func TestSettingsAdapterDLNATemplate_RendersFields(t *testing.T) {
 		`name="device_name"`,
 		`name="autoplay_on_set_uri"`,
 		`name="allow_public_source_urls"`,
-		`<span class="scope hot">HOT</span>`,
-		`<span class="scope reboot">REBOOT</span>`,
+		`data-scope="reboot"`,
 		`data-adapter="dlna"`,
-		"PUSH · LISTENING",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in rendered DLNA pane", want)
@@ -4913,7 +4549,7 @@ func TestSettingsAdapterTorrentTemplate_RendersFields(t *testing.T) {
 	data := SettingsData{
 		Errors: map[string]string{},
 		Adapters: []AdapterPaneData{
-			{Name: "torrent", Hint: "PASTE-IN · BT", Fields: []adapters.FieldDef{
+			{Name: "torrent", Fields: []adapters.FieldDef{
 				{Key: "traffic_acknowledged", Kind: adapters.KindBool, Label: "BT traffic acknowledged", ApplyScope: adapters.ScopeHotSwap},
 				{Key: "download_dir", Kind: adapters.KindText, Label: "Download dir", ApplyScope: adapters.ScopeRestartCast},
 				{Key: "max_cache_bytes", Kind: adapters.KindInt, Label: "Max cache bytes", ApplyScope: adapters.ScopeRestartCast},
@@ -4927,8 +4563,7 @@ func TestSettingsAdapterTorrentTemplate_RendersFields(t *testing.T) {
 	s := renderDrawer(t, data)
 	for _, want := range []string{
 		`data-adapter-section="torrent"`,
-		`<span class="source-name">Torrent</span>`,
-		"PASTE-IN · BT",
+		`tabindex="-1">Torrents</h2>`,
 		`name="traffic_acknowledged"`,
 		`name="download_dir"`,
 		`name="max_cache_bytes"`,
@@ -4936,8 +4571,7 @@ func TestSettingsAdapterTorrentTemplate_RendersFields(t *testing.T) {
 		`value="20"`,
 		`data-bytes-scale="1073741824"`,
 		`<span class="field-unit">GB</span>`,
-		`<span class="scope recast">RECAST</span>`,
-		`<span class="scope hot">HOT</span>`,
+		`data-scope="recast" data-stops="own"`,
 		`data-adapter="torrent"`,
 	} {
 		if !strings.Contains(s, want) {
@@ -4951,7 +4585,7 @@ func TestSettingsAdapterStreamsTemplate_RendersTopLevelFields(t *testing.T) {
 	data := SettingsData{
 		Errors: map[string]string{},
 		Adapters: []AdapterPaneData{
-			{Name: "streams", Hint: "PULL · 0 CHANNELS", Fields: streamsTopLevelFieldsForTest(), Values: map[string]any{
+			{Name: "streams", Fields: streamsTopLevelFieldsForTest(), Values: map[string]any{
 				"enabled":                       true,
 				"manifest_url":                  "https://x/y.json",
 				"manifest_refresh_hours":        int64(6),
@@ -4966,8 +4600,8 @@ func TestSettingsAdapterStreamsTemplate_RendersTopLevelFields(t *testing.T) {
 	}
 	s := renderDrawer(t, data)
 	for _, want := range []string{
-		">Streams catalog <",
-		"PULL ·",
+		`tabindex="-1">Streams</h2>`,
+		`class="settings-more"`,
 		`name="enabled"`,
 		`name="manifest_url"`,
 		`name="manifest_refresh_hours"`,
@@ -4978,7 +4612,7 @@ func TestSettingsAdapterStreamsTemplate_RendersTopLevelFields(t *testing.T) {
 		`name="allow_local_manifest_urls"`,
 		`name="remote_provider_allowed_hosts"`,
 		`data-adapter="streams"`,
-		`<span class="scope recast">RECAST</span>`,
+		`data-scope="next"`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in rendered Streams pane", want)
@@ -5017,12 +4651,11 @@ func TestSettingsAdapterStreams_RendersProviderRows(t *testing.T) {
 	}}
 	html := renderDrawer(t, srv.buildSettingsData())
 	for _, want := range []string{
-		`<h5 class="settings-subhead">Per-provider refresh</h5>`,
 		`name="providers.youtube.catalog_refresh_hours"`,
 		`name="providers.radio.catalog_refresh_hours"`,
 		`value="12"`,
-		`>YouTube `,
-		`>Radio `,
+		`>YouTube refresh<`,
+		`>Radio refresh<`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("missing %q in rendered Streams provider rows", want)
@@ -5050,7 +4683,7 @@ func TestSettingsAdapterStreams_RendersRefreshAction(t *testing.T) {
 	html := renderDrawer(t, srv.buildSettingsData())
 	for _, want := range []string{
 		`data-settings-action="streams-refresh"`,
-		`↻ Refresh manifest now`,
+		`>Refresh now</button>`,
 		`id="streams-refresh-result"`,
 	} {
 		if !strings.Contains(html, want) {
@@ -5059,11 +4692,7 @@ func TestSettingsAdapterStreams_RendersRefreshAction(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Task 26 — mockup scope-mismatch test
-// ---------------------------------------------------------------------------
-
-func TestMockupScopeMismatches(t *testing.T) {
+func TestAdapterFields_CarryTheScopeTheySaveWith(t *testing.T) {
 	t.Parallel()
 	saver := &fakeAdapterSettingsSaver{
 		current: map[string]map[string]any{
@@ -5092,91 +4721,18 @@ func TestMockupScopeMismatches(t *testing.T) {
 	}
 	s := &Server{cfg: Config{Version: "test", StartedAt: time.Unix(0, 0), AdapterSettingsSaver: saver}}
 	html := renderDrawer(t, s.buildSettingsData())
-	pairs := []struct{ key, scope string }{
-		{"name=\"enabled\"", "hot"},
-		{"name=\"download_dir\"", "recast"},
-		{"name=\"startup_buffer_seconds\"", "hot"},
-		{"name=\"max_upload_rate_kbps\"", "recast"},
-		{"name=\"max_download_rate_kbps\"", "recast"},
-		{"name=\"listen_port\"", "recast"},
-		{"name=\"device_name\"", "reboot"},
-	}
-	for _, p := range pairs {
-		idx := strings.Index(html, p.key)
-		if idx < 0 {
-			t.Errorf("row for %s missing", p.key)
-			continue
-		}
-		end := idx + 500
-		if end > len(html) {
-			end = len(html)
-		}
-		window := html[idx:end]
-		want := fmt.Sprintf(`scope %s`, p.scope)
-		if !strings.Contains(window, want) {
-			t.Errorf("row for %s does not contain scope %s; window:\n%s", p.key, p.scope, window)
-		}
-	}
-}
-
-func TestChassisCSS_ContainsSettingsHintRule(t *testing.T) {
-	t.Parallel()
-	cssBytes, err := chassisStaticFS.ReadFile("static/chassis.css")
-	if err != nil {
-		t.Fatalf("ReadFile chassis.css: %v", err)
-	}
-	css := string(cssBytes)
-	for _, want := range []string{
-		`body.receiver .settings-section .hint`,
-		`body.receiver .settings-subhead`,
+	// A setting that applies at once carries no scope at all.
+	for id, want := range map[string]string{
+		"fld-torrent-enabled":                "",
+		"fld-torrent-startup_buffer_seconds": "",
+		"fld-torrent-download_dir":           `data-scope="recast" data-stops="own"`,
+		"fld-torrent-max_upload_rate_kbps":   `data-scope="recast" data-stops="own"`,
+		"fld-torrent-listen_port":            `data-scope="recast" data-stops="own"`,
+		"fld-dlna-device_name":               `data-scope="reboot"`,
 	} {
-		if !strings.Contains(css, want) {
-			t.Errorf("chassis.css missing selector %q", want)
-		}
-	}
-}
-
-func TestSettingsDrawerJS_BridgeSelectorsNarrowedToDataField(t *testing.T) {
-	t.Parallel()
-	js, err := chassisStaticFS.ReadFile("static/settings-drawer.js")
-	if err != nil {
-		t.Fatalf("ReadFile settings-drawer.js: %v", err)
-	}
-	src := string(js)
-	for _, want := range []string{
-		`input.field-input[data-field]`,
-		`select.field-input[data-field]`,
-	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("settings-drawer.js missing narrowed selector %q", want)
-		}
-	}
-	for _, banned := range []string{
-		`'input.field-input'`,
-		`"input.field-input"`,
-		`'select.field-input'`,
-		`"select.field-input"`,
-	} {
-		if strings.Contains(src, banned) {
-			t.Errorf("settings-drawer.js still contains un-narrowed selector %q — adapter inputs would double-fire", banned)
-		}
-	}
-}
-
-func TestSettingsDrawerJS_HandlesAdapterAttribute(t *testing.T) {
-	t.Parallel()
-	jsBytes, err := chassisStaticFS.ReadFile("static/settings-drawer.js")
-	if err != nil {
-		t.Fatalf("ReadFile settings-drawer.js: %v", err)
-	}
-	js := string(jsBytes)
-	for _, want := range []string{
-		`button.switch[data-adapter]`,
-		`input.field-input[data-adapter]`,
-		`/ui/settings/adapter/`,
-	} {
-		if !strings.Contains(js, want) {
-			t.Errorf("settings-drawer.js missing %q", want)
+		tag := controlTag(t, html, id)
+		if want == "" && strings.Contains(tag, "data-scope") || !strings.Contains(tag, want) {
+			t.Errorf("%s should carry scope %q: %s", id, want, tag)
 		}
 	}
 }
@@ -5285,11 +4841,11 @@ func TestSettingsLink_Renders(t *testing.T) {
 		view LinkView
 		want string
 	}{
-		{"pin-unlinked", LinkView{Kind: "pin", Phase: "unlinked"}, "Link Plex Account"},
+		{"pin-unlinked", LinkView{Kind: "pin", Phase: "unlinked"}, "Link Plex account"},
 		{"pin-pending", LinkView{Kind: "pin", Phase: "pending", Code: "K3F9", ExpiresInSec: 120}, "K3F9"},
-		{"pin-linked", LinkView{Kind: "pin", Phase: "linked"}, "✓ Linked"},
+		{"pin-linked", LinkView{Kind: "pin", Phase: "linked"}, ">Linked</span>"},
 		{"cred-linked", LinkView{Kind: "credential", Phase: "linked", LinkedAs: "jake on s"}, "jake on s"},
-		{"cred-needurl", LinkView{Kind: "credential", Phase: "unlinked", NeedsServerURL: true}, "Server URL"},
+		{"cred-needurl", LinkView{Kind: "credential", Phase: "unlinked", NeedsServerURL: true}, "Add the server address first"},
 		{"cred-form", LinkView{Kind: "credential", Phase: "unlinked", Fields: []LinkField{{Key: "username", Label: "Username", Kind: "text"}, {Key: "password", Label: "Password", Kind: "secret"}}}, "data-link-field"},
 		{"error", LinkView{Kind: "credential", Phase: "error", Error: "Invalid credentials", Fields: []LinkField{{Key: "username", Label: "Username", Kind: "text"}}}, "Invalid credentials"},
 	}
@@ -5374,7 +4930,7 @@ func TestAdaptersPane_PlexJellyfinSections(t *testing.T) {
 	if plexIdx > jfIdx {
 		t.Errorf("Plex section should render above Jellyfin (plexIdx=%d jfIdx=%d)", plexIdx, jfIdx)
 	}
-	if !strings.Contains(html, "Link Plex Account") {
+	if !strings.Contains(html, "Link Plex account") {
 		t.Errorf("plex Account sub-section missing")
 	}
 }
@@ -5610,7 +5166,6 @@ func TestRenderURLPane_TagsAndCookiePill(t *testing.T) {
 	data := SettingsData{
 		Adapters: []AdapterPaneData{{
 			Name:           "url",
-			Hint:           "PASTE-IN",
 			Fields:         []adapters.FieldDef{{Key: "enabled", Kind: adapters.KindBool, Label: "Enabled", ApplyScope: adapters.ScopeHotSwap}, {Key: "ytdlp_enabled", Kind: adapters.KindBool, Label: "yt-dlp resolver", ApplyScope: adapters.ScopeHotSwap}, {Key: "ytdlp_format", Kind: adapters.KindText, Label: "yt-dlp format", ApplyScope: adapters.ScopeHotSwap}, {Key: "ytdlp_resolve_timeout_seconds", Kind: adapters.KindInt, Label: "Resolve timeout (s)", ApplyScope: adapters.ScopeHotSwap}},
 			Values:         map[string]any{"enabled": true, "ytdlp_enabled": true, "ytdlp_format": "best", "ytdlp_resolve_timeout_seconds": 30},
 			HasHostEditor:  true,
@@ -5628,7 +5183,7 @@ func TestRenderURLPane_TagsAndCookiePill(t *testing.T) {
 		`data-cookies="url"`,
 		`data-cookies-save`,
 		`data-cookies-clear`,
-		`64 B · set 2026-05-29 00:00:00Z`,
+		`64 bytes saved 2026-05-29 00:00:00Z`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered URL pane missing %q\n---\n%s", want, out)
@@ -5641,7 +5196,6 @@ func TestRenderURLPane_EmptyHostsStillShowsEditor(t *testing.T) {
 	data := SettingsData{
 		Adapters: []AdapterPaneData{{
 			Name:           "url",
-			Hint:           "PASTE-IN",
 			Fields:         []adapters.FieldDef{{Key: "enabled", Kind: adapters.KindBool, Label: "Enabled", ApplyScope: adapters.ScopeHotSwap}},
 			Values:         map[string]any{"enabled": false},
 			HasHostEditor:  true,
@@ -5654,8 +5208,8 @@ func TestRenderURLPane_EmptyHostsStillShowsEditor(t *testing.T) {
 	if !strings.Contains(out, `data-add-host`) {
 		t.Errorf("empty host list dropped the tag editor:\n%s", out)
 	}
-	if !strings.Contains(out, "not loaded") {
-		t.Errorf("cookie pill missing 'not loaded':\n%s", out)
+	if !strings.Contains(out, "None saved") {
+		t.Errorf("cookie pill missing 'None saved':\n%s", out)
 	}
 	if strings.Contains(out, `name=""`) {
 		t.Errorf("missing URL fields rendered an empty-name input:\n%s", out)

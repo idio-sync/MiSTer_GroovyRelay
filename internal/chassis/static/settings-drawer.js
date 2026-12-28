@@ -1,129 +1,17 @@
-// settings-drawer.js — Phase 4A
-// Wires the chassis settings drawer:
-//   - gear button + close button toggle body.settings-open
-//   - tab clicks switch active .settings-pane purely client-side
-//   - blur on text/number/password/path/select fields POSTs to
-//     /ui/settings/bridge (added in Task 24)
-//   - switch click optimistically toggles and reverts on 4xx (Task 25)
-//   - probe button single-flights against /ui/settings/action/probe-mister (Task 26)
-//   - field-error JSON paints inline; chip JSON renders into the
-//     drawer-local #settings-notice slot (Task 27)
+// settings-drawer.js: everything the setup screen saves.
+//   - one save path for every control (commit), with its message beside it
+//   - what is waiting for a restart
+//   - actions: test connection, load core, refresh, reset
+//   - account linking, site list, cookies, library folders
+// settings-nav.js moves between the pages and draws the menu.
 //
 // IMPORTANT: Sec-Fetch-Site is browser-controlled (forbidden request
 // header). Client code must NOT attempt to set it.
 
 (function () {
   'use strict';
-  const body = document.body;
   const drawer = document.querySelector('.settings-panel');
   if (!drawer) return;
-
-  // Open/close. The drawer expands inline below the transport, which on a
-  // phone (or a short desktop viewport) lands below the fold — so opening
-  // scrolls it into view and moves focus to the active tab; closing hands
-  // focus back to the gear. aria-expanded mirrors body.settings-open.
-  const gear = document.querySelector('[data-settings-toggle], #gear-btn');
-  const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function isOpen() { return body.classList.contains('settings-open'); }
-  function syncGear() {
-    if (gear) gear.setAttribute('aria-expanded', isOpen() ? 'true' : 'false');
-  }
-  function setOpen(open, opts) {
-    const focus = !opts || opts.focus !== false;
-    body.classList.toggle('settings-open', open);
-    syncGear();
-    if (open) {
-      if (focus) {
-        const active = drawer.querySelector('.settings-tab.active');
-        if (active) active.focus({ preventScroll: true });
-      }
-      // Wait for the expand transition to give the panel real geometry.
-      setTimeout(() => {
-        if (!isOpen() || !drawer.scrollIntoView) return;
-        const r = drawer.getBoundingClientRect();
-        if (r.top < 0 || r.top > window.innerHeight * 0.5) {
-          drawer.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
-        }
-      }, 80);
-    } else {
-      stopAllPolls(); // stop any active PIN polls when drawer hides
-      if (focus && gear) gear.focus();
-    }
-  }
-  syncGear(); // setup mode can server-render the drawer open
-  if (gear) {
-    gear.addEventListener('click', () => setOpen(!isOpen()));
-  }
-
-  // Close button always closes.
-  const close = document.getElementById('settings-close');
-  if (close) {
-    close.addEventListener('click', () => setOpen(false));
-  }
-
-  // Escape closes the drawer from anywhere inside it (or with nothing
-  // focused), unless a nested overlay such as the Local Files browser is
-  // open — that overlay gets the key first.
-  document.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Escape' || ev.defaultPrevented || !isOpen()) return;
-    const ae = document.activeElement;
-    if (ae && ae !== document.body && !drawer.contains(ae) && ae !== gear) return;
-    if (drawer.querySelector('[data-localfiles-browse-modal]:not([hidden])')) return;
-    ev.preventDefault();
-    setOpen(false);
-  });
-
-  // Tabs — WAI-ARIA tabs pattern. Each tab's data-tab names its
-  // .settings-pane[data-pane]; aria-selected and a roving tabindex track
-  // the active one, and Left/Right/Home/End move between tabs.
-  const tabs = Array.from(drawer.querySelectorAll('.settings-tab'));
-  const panes = drawer.querySelectorAll('.settings-pane');
-  function activateTab(t, focus) {
-    tabs.forEach(x => {
-      const on = x === t;
-      x.classList.toggle('active', on);
-      x.setAttribute('aria-selected', on ? 'true' : 'false');
-      x.tabIndex = on ? 0 : -1;
-    });
-    panes.forEach(x => x.classList.remove('active'));
-    const target = drawer.querySelector(`.settings-pane[data-pane="${t.dataset.tab}"]`);
-    if (target) target.classList.add('active');
-    if (focus) t.focus();
-    stopAllPolls(); // leaving the Sources pane (or any pane) stops stale polls
-  }
-  tabs.forEach(t => {
-    t.addEventListener('click', () => activateTab(t, false));
-    t.addEventListener('keydown', (ev) => {
-      const i = tabs.indexOf(t);
-      let next = null;
-      if (ev.key === 'ArrowRight') next = tabs[(i + 1) % tabs.length];
-      else if (ev.key === 'ArrowLeft') next = tabs[(i - 1 + tabs.length) % tabs.length];
-      else if (ev.key === 'Home') next = tabs[0];
-      else if (ev.key === 'End') next = tabs[tabs.length - 1];
-      if (!next) return;
-      ev.preventDefault();
-      activateTab(next, true);
-    });
-  });
-
-  // Sources cards — one expanded at a time. Each header toggle names its
-  // body via aria-controls; opening one closes the rest so the pane stays
-  // a scannable list instead of a 3,000px scroll.
-  const sourceToggles = drawer.querySelectorAll('[data-source-toggle]');
-  function setSourceOpen(btn, open) {
-    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    const bodyEl = document.getElementById(btn.getAttribute('aria-controls'));
-    if (bodyEl) bodyEl.hidden = !open;
-    const card = btn.closest('.source-card');
-    if (card) card.classList.toggle('open', open);
-  }
-  sourceToggles.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const open = btn.getAttribute('aria-expanded') !== 'true';
-      sourceToggles.forEach(other => { if (other !== btn) setSourceOpen(other, false); });
-      setSourceOpen(btn, open);
-    });
-  });
 
   window.Chassis = window.Chassis || {};
   window.Chassis.settings = {}; // shared namespace for sub-modules
@@ -133,73 +21,153 @@
   function notifySettingsSaved() {
     document.dispatchEvent(new CustomEvent('chassis:settings-saved'));
   }
+  // Tell the menu that a value, an error or a pending restart changed.
+  function stateChanged() {
+    document.dispatchEvent(new CustomEvent('chassis:settings-state'));
+  }
 
-  // Save helper: POSTs one field-value pair, returns parsed JSON or null
-  // on network error.
-  async function saveField(name, value) {
-    const form = new URLSearchParams();
-    form.set(name, value);
-    let res;
-    try {
-      res = await fetch('/ui/settings/bridge', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: form.toString(),
-      });
-    } catch (err) {
-      console.warn('settings save network error:', err);
-      return { netErr: true };
+  // ─── Controls ─────────────────────────────────────────────────────────────
+  // Every setting is one element: an input, a select, a switch button or a
+  // radio group (.seg). read/write hide the difference; saved holds what the
+  // bridge last accepted, so an untouched field is never posted and a
+  // refused change can be put back.
+  const CONTROL = '[data-field], [data-adapter], [data-catalog-provider], [data-catalog-direct-hls]';
+  const saved = new Map();
+
+  function keyOf(el) {
+    return el.dataset.field || el.dataset.key || el.getAttribute('name') || el.dataset.catalogField || '';
+  }
+  function isSwitch(el) { return el.classList.contains('switch'); }
+  function isChoice(el) { return isSwitch(el) || el.tagName === 'SELECT' || el.classList.contains('seg'); }
+  function read(el) {
+    if (isSwitch(el)) return el.classList.contains('on') ? 'true' : 'false';
+    if (el.classList.contains('seg')) {
+      const on = Array.from(el.querySelectorAll('input')).find((r) => r.checked);
+      return on ? on.value : '';
     }
-    let body = {};
-    try { body = await res.json(); } catch (e) { /* leave empty */ }
-    return { status: res.status, body };
+    return el.value;
   }
-
-  function findRow(input) {
-    let el = input;
-    while (el && !el.classList.contains('field-row')) el = el.parentElement;
-    return el;
-  }
-
-  // Field error painting + clearing by bridge field name (bridge keys are
-  // unique in the drawer). The message lands inside the row, right after
-  // the control, matching the server-rendered .field-err position.
-  function clearFieldError(name) {
-    const input = drawer.querySelector(`[name="${name}"]`);
-    if (input) clearFieldErrorOn(input);
-  }
-  function paintFieldError(name, msg) {
-    const input = drawer.querySelector(`[name="${name}"]`);
-    if (input) paintFieldErrorOn(input, msg);
-  }
-  function clearFieldErrorOn(el) {
-    const row = findRow(el);
-    if (!row) return;
-    row.classList.remove('has-err');
-    const err = row.querySelector('.field-err');
-    if (err) err.remove();
-  }
-  function paintFieldErrorOn(el, msg) {
-    const row = findRow(el);
-    if (!row) { showNotice(msg, 'err'); return; }
-    row.classList.add('has-err');
-    let err = row.querySelector('.field-err');
-    if (!err) {
-      err = document.createElement('div');
-      err.className = 'field-err';
-      el.insertAdjacentElement('afterend', err);
+  function write(el, value) {
+    if (isSwitch(el)) {
+      el.classList.toggle('on', value === 'true');
+      el.setAttribute('aria-pressed', value);
+    } else if (el.classList.contains('seg')) {
+      el.querySelectorAll('input').forEach((r) => { r.checked = r.value === value; });
+    } else {
+      el.value = value;
     }
-    err.textContent = msg;
   }
-  function markHasValue(name, value) {
-    const input = drawer.querySelector(`[name="${name}"]`);
-    if (!input) return;
-    if (value !== '') input.classList.add('has-value');
-    else input.classList.remove('has-value');
+  // Byte ceilings edit in MB/GB while the wire value stays raw bytes. A blank
+  // or non-numeric value goes through unchanged so the bridge explains it.
+  function wireValue(el, value) {
+    const scale = Number(el.dataset.bytesScale);
+    const human = parseFloat(value);
+    return scale && Number.isFinite(human) ? String(Math.round(human * scale)) : value;
+  }
+  function endpoint(el) {
+    if (el.hasAttribute('data-catalog-direct-hls')) {
+      return ['/ui/settings/catalog/direct-stream-hls-buffer', 'disabled'];
+    }
+    if (el.dataset.catalogProvider) {
+      return [`/ui/settings/catalog/provider/${encodeURIComponent(el.dataset.catalogProvider)}`, keyOf(el)];
+    }
+    if (el.dataset.adapter) {
+      return [`/ui/settings/adapter/${encodeURIComponent(el.dataset.adapter)}`, keyOf(el)];
+    }
+    return ['/ui/settings/bridge', keyOf(el)];
+  }
+  drawer.querySelectorAll(CONTROL).forEach((el) => saved.set(el, read(el)));
+
+  function rowOf(el) { return el.closest('.field-row'); }
+
+  function node(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function key(cls, text, onClick) {
+    const b = node('button', cls, text);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
   }
 
-  // Drawer-local notice slot (#settings-notice).
+  // ─── The message beside a control ─────────────────────────────────────────
+  // One slot per row says the most important thing about it: a question, a
+  // refused value, a waiting restart, a save, or else when a change applies.
+  const errs = new Map(); // control -> what went wrong
+  const asks = new Set(); // controls waiting for "Save and stop"
+  const fresh = new Map(); // controls saved a moment ago -> timer
+  function paint(el) {
+    const row = rowOf(el);
+    const slot = row && row.querySelector('.field-msg');
+    if (!slot) return;
+    row.classList.toggle('has-err', errs.has(el));
+    if (errs.has(el)) el.setAttribute('aria-invalid', 'true');
+    else el.removeAttribute('aria-invalid');
+    let kids = [];
+    if (asks.has(el)) {
+      kids = [askBox(el)];
+    } else if (errs.has(el)) {
+      const line = node('div', 'field-err');
+      line.append(node('i', 'msg-icon warn'), node('span', '', errs.get(el)));
+      if (!isChoice(el) && read(el) !== saved.get(el)) line.append(key('setup-link', 'Undo', () => { undo(el); if (el.focus) el.focus(); }));
+      kids = [line];
+    } else if (isPending(el)) {
+      const line = node('div', 'field-wait');
+      line.append(node('i', 'msg-icon wait'),
+        node('span', '', `Saved. Waiting for a restart; still using ${shown(el.dataset.running)}.`));
+      kids = [line];
+    } else if (fresh.has(el)) {
+      kids = [savedLine()];
+    } else if (noteFor(el)) {
+      kids = [node('p', 'field-note', noteFor(el))];
+    }
+    slot.replaceChildren(...kids);
+  }
+  function savedLine() {
+    const line = node('div', 'field-ok');
+    line.append(node('i', 'msg-icon ok'), node('span', '', 'Saved'));
+    return line;
+  }
+  function noteFor(el) {
+    if (el.dataset.scope === 'reboot') return 'Takes effect after a restart.';
+    if (el.dataset.scope === 'next') return 'Applies the next time you play.';
+    return stopsPlayback(el) ? 'Changing this stops playback.' : '';
+  }
+  function shown(value) { return value === '' ? 'the default' : value; }
+
+  function undo(el) {
+    write(el, saved.get(el));
+    errs.delete(el);
+    asks.delete(el);
+    paint(el);
+    stateChanged();
+  }
+
+  // What to type instead. The bridge's own words are for its log.
+  const FIXES = {
+    mister_host: 'That isn’t a valid address. Use an IP like 192.168.1.50 or a name like mister.local.',
+    host_ip: 'That isn’t a valid address. Use an IP like 192.168.1.20, or leave it empty.',
+    listen_port: 'Use 0, or a number from 1024 to 65535.',
+  };
+  function explain(el, msg) {
+    const lo = el.getAttribute('min');
+    const hi = el.getAttribute('max');
+    let text = FIXES[keyOf(el)];
+    if (!text && /required|not be empty/i.test(msg)) text = 'This can’t be empty.';
+    if (!text && lo !== null && hi !== null) text = `Enter a number from ${lo} to ${hi}.`;
+    if (!text) {
+      text = msg.charAt(0).toUpperCase() + msg.slice(1);
+      if (!/[.!?]$/.test(text)) text += '.';
+    }
+    // Nothing was typed: another setting needs this one filled in.
+    if (isChoice(el) || read(el) === saved.get(el)) return text;
+    return `${text} Still using ${shown(saved.get(el))}.`;
+  }
+
+  // Notice slot (#settings-notice), for trouble that has no field.
   const notice = document.getElementById('settings-notice');
   let noticeTimer = null;
 
@@ -240,84 +208,63 @@
     setTimeout(() => { announcer.textContent = text; }, 30);
   }
 
-  // Human label for a control: the field-row label's own text (not its
-  // help span), else the control's aria-label, else its name. Adapter
-  // fields are prefixed with their source card ("DLNA · Device Name") so
-  // same-named fields across adapters stay distinguishable.
+  // Human label for a control, led by its source's name ("Plex: Player
+  // name") because several sources have fields called the same.
   function labelFor(el) {
-    const labelEl = el.closest('.field-row')?.querySelector('label');
-    let text = labelEl?.childNodes[0]?.textContent?.trim() || labelEl?.textContent?.trim() ||
-      el.getAttribute('aria-label') || el.getAttribute('name') || 'Setting';
-    const card = el.closest('.source-card')?.querySelector('.source-name')?.textContent?.trim();
-    if (card && !text.includes(card)) text = `${card} · ${text}`;
-    return text;
+    const labelEl = rowOf(el)?.querySelector('.field-label');
+    const text = labelEl?.textContent?.trim() || el.getAttribute('aria-label') || el.getAttribute('name') || 'Setting';
+    const source = el.closest('[data-source]')?.querySelector('.page-title')?.textContent?.trim();
+    return source && !text.includes(source) ? `${source}: ${text}` : text;
   }
 
-  // Per-row "Saved" confirmation (see .save-tick in chassis.css).
+  // "Saved" beside anything in a row, for the lists and boxes that are not a
+  // single control.
   function flashSaved(el) {
-    const host = el.closest('.field-row, .source-head, .provider-row');
-    if (host) {
-      let tick = host.querySelector(':scope > .save-tick');
-      if (!tick) {
-        tick = document.createElement('span');
-        tick.className = 'save-tick';
-        tick.setAttribute('aria-hidden', 'true');
-        tick.textContent = 'Saved';
-        host.appendChild(tick);
-      }
-      host.classList.remove('just-saved');
-      void host.offsetWidth; // restart the animation on back-to-back saves
-      host.classList.add('just-saved');
-      clearTimeout(host._savedTimer);
-      host._savedTimer = setTimeout(() => host.classList.remove('just-saved'), 1800);
+    const slot = rowOf(el)?.querySelector('.field-msg');
+    if (slot) {
+      slot.replaceChildren(savedLine());
+      clearTimeout(slot.savedTimer);
+      slot.savedTimer = setTimeout(() => slot.replaceChildren(), 2500);
     }
     announce(`${labelFor(el)} saved`);
   }
 
-  // Restart-pending list. REBOOT-scope saves land in config.toml but only
-  // load on the next bridge start, so the drawer keeps a standing list
-  // instead of a 5-second toast. Keyed by the bridge's boot stamp: it
-  // survives a reload, and a restarted bridge (new stamp) starts clean.
+  // Restart reminder. A setting that only loads at startup carries the value
+  // the bridge is running with (data-running), so the list is simply every
+  // saved value that differs: it survives a reload, and clears when the
+  // bridge restarts or the old value is put back. A reset to defaults has no
+  // single field, so it is remembered for this boot.
   const restartBar = document.getElementById('settings-restart');
   const restartList = document.getElementById('settings-restart-list');
-  const restartDismiss = document.getElementById('settings-restart-dismiss');
-  const RESTART_KEY = 'chassis.settings.restartPending';
+  const RESET_KEY = 'chassis.settings.resetPending';
   const bootStamp = drawer.getAttribute('data-boot') || '';
-  function loadPendingRestart() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(RESTART_KEY) || 'null');
-      if (saved && saved.boot === bootStamp && Array.isArray(saved.fields)) return saved.fields;
-    } catch (_) { /* storage unavailable or corrupt: start empty */ }
-    return [];
-  }
-  let pendingRestart = loadPendingRestart();
-  function storePendingRestart() {
-    try {
-      if (pendingRestart.length) {
-        localStorage.setItem(RESTART_KEY, JSON.stringify({ boot: bootStamp, fields: pendingRestart }));
-      } else {
-        localStorage.removeItem(RESTART_KEY);
-      }
-    } catch (_) { /* best effort */ }
-  }
-  function renderPendingRestart() {
-    if (!restartBar) return;
-    restartBar.hidden = pendingRestart.length === 0;
-    if (restartList) restartList.textContent = pendingRestart.join(', ') + '.';
-  }
-  function notePendingRestart(label) {
-    if (!pendingRestart.includes(label)) pendingRestart.push(label);
-    storePendingRestart();
+  let resetPending = false;
+  try { resetPending = localStorage.getItem(RESET_KEY) === bootStamp; } catch (_) { /* storage unavailable */ }
+  function noteReset() {
+    resetPending = true;
+    try { localStorage.setItem(RESET_KEY, bootStamp); } catch (_) { /* best effort */ }
     renderPendingRestart();
   }
-  if (restartDismiss) {
-    restartDismiss.addEventListener('click', () => {
-      pendingRestart = [];
-      storePendingRestart();
-      renderPendingRestart();
-    });
+  function isPending(el) {
+    return el.dataset.running !== undefined && saved.has(el) && saved.get(el) !== el.dataset.running;
   }
-  renderPendingRestart();
+  function pendingRestart() {
+    return Array.from(drawer.querySelectorAll('[data-running]')).filter(isPending);
+  }
+  function pendingLink(href, text) {
+    const a = node('a', '', text);
+    a.setAttribute('href', href);
+    return a;
+  }
+  function renderPendingRestart() {
+    const links = resetPending
+      ? [pendingLink('#setup/system/reset', 'all settings (reset to defaults)')]
+      : pendingRestart().map((el) => pendingLink(
+        `#setup/${el.closest('[data-page]')?.dataset.page || ''}/${encodeURIComponent(keyOf(el))}`, labelFor(el)));
+    if (restartBar) restartBar.hidden = links.length === 0;
+    if (restartList) restartList.replaceChildren(...links.flatMap((a, i) => (i ? [', ', a] : [a])));
+    document.querySelectorAll('[data-setup-lamp]').forEach((lamp) => { lamp.hidden = links.length === 0; });
+  }
   function clearNotice() {
     if (!notice) return;
     notice.hidden = true;
@@ -326,492 +273,258 @@
     if (noticeTimer) { clearTimeout(noticeTimer); noticeTimer = null; }
   }
 
-  // SkipEmpty guard: capture-phase blur listener on inputs flagged with
-  // data-skip-empty="true" (today: only mister_ssh_password). When the
-  // value is empty, stop propagation so the 4A bubble-phase blur handler
-  // never fires the no-op POST. Server-side overlay still applies
-  // preserve-on-empty as defence in depth.
-  drawer.querySelectorAll('input.field-input[data-skip-empty="true"]').forEach(el => {
-    el.addEventListener('blur', evt => {
-      if (el.value === '') evt.stopImmediatePropagation();
-    }, true); // capture phase — runs before the bubble-phase handler below
-  });
-
-  // Wire blur on text/number/password/path inputs; change on selects.
-  drawer.querySelectorAll('input.field-input[data-field], select.field-input[data-field]').forEach(el => {
-    const evt = el.tagName === 'SELECT' ? 'change' : 'blur';
-    el.addEventListener(evt, async () => {
-      const name = el.name;
-      if (!name) return;
-      clearFieldError(name);
-      // Byte-ceiling inputs edit in a human unit (MB/KB) but the wire value is
-      // raw bytes; data-bytes-scale carries the multiplier. Convert before POST
-      // so the server still validates/stores bytes. A blank or non-numeric
-      // value is posted unchanged so the server returns its own range error,
-      // keeping these fields consistent with the other numeric inputs.
-      let wireValue = el.value;
-      const bytesScale = el.dataset.bytesScale;
-      if (bytesScale && el.value.trim() !== '') {
-        const human = parseFloat(el.value);
-        if (Number.isFinite(human)) {
-          wireValue = String(Math.round(human * Number(bytesScale)));
-        }
-      }
-      const result = await saveField(name, wireValue);
-      if (!result) return;
-      if (result.netErr) {
-        paintFieldError(name, 'Not saved: the bridge could not be reached.');
-        showNotice('NETWORK ERROR', 'err');
-        return;
-      }
-      const { status, body } = result;
-      if (status >= 200 && status < 300 && body.ok) {
-        markHasValue(name, el.value);
-        clearNotice();
-        notifySettingsSaved();
-        flashSaved(el);
-        if (body.scope === 'reboot') notePendingRestart(labelFor(el));
-        return;
-      }
-      if (body && body.errors) {
-        for (const fname of Object.keys(body.errors)) {
-          paintFieldError(fname, body.errors[fname]);
-        }
-        return;
-      }
-      if (body && body.chip) {
-        showNotice(body.chip, 'err');
-        paintFieldError(name, body.chip);
-        return;
-      }
-      paintFieldError(name, 'save failed');
+  // ─── Playback ─────────────────────────────────────────────────────────────
+  // Some settings can only apply by ending a cast. data-stops says whose:
+  // "any" (bridge and Plex settings) or "own" (that source's).
+  let onAir = null;
+  if (window.Chassis.events && window.Chassis.events.subscribe) {
+    window.Chassis.events.subscribe('transport', (ev) => {
+      let data = {};
+      try { data = JSON.parse(ev.data); } catch (_) { return; }
+      const active = data.state && data.state !== 'stopped' && data.state !== 'idle';
+      const next = active ? { source: data.source || '', ref: data.adapterRef || '' } : null;
+      if (JSON.stringify(next) === JSON.stringify(onAir)) return;
+      onAir = next;
+      saved.forEach((_, el) => { if (el.dataset.stops) paint(el); });
+      stateChanged();
     });
+  }
+  function airing(source) {
+    return !!onAir && (onAir.source === source || onAir.ref.startsWith(source + ':'));
+  }
+  function stopsPlayback(el) {
+    if (!el.dataset.stops || !onAir) return false;
+    return el.dataset.stops === 'any' || airing(el.dataset.adapter || 'streams');
+  }
+
+  function askBox(el) {
+    const box = node('div', 'field-ask');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'Confirm change');
+    const line = node('div', 'field-line');
+    line.append(
+      key('setup-key small go', 'Save and stop', () => commit(el, true)),
+      key('setup-key small', 'Keep playing', () => { undo(el); if (el.focus) el.focus(); }));
+    box.append(node('p', '', 'Saving this stops what’s playing.'), line);
+    return box;
+  }
+  function ask(el) {
+    asks.add(el);
+    paint(el);
+    announce('Saving this stops what’s playing. Choose Save and stop, or Keep playing.');
+  }
+
+  // ─── Saving ───────────────────────────────────────────────────────────────
+  // commit saves one control. A second change while the first is on its way
+  // waits its turn, so the last value always wins.
+  const saving = new Set();
+  const again = new Set();
+  async function commit(el, confirmed) {
+    if (saving.has(el)) { again.add(el); return; }
+    const value = read(el);
+    asks.delete(el);
+    if (value === saved.get(el)) {
+      if (errs.delete(el)) stateChanged();
+      paint(el);
+      return;
+    }
+    if (!confirmed && stopsPlayback(el)) { ask(el); return; }
+    saving.add(el);
+    const [url, key] = endpoint(el);
+    const form = new URLSearchParams();
+    form.set(key, wireValue(el, value));
+    let res = {};
+    try {
+      const r = await fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      });
+      res = await r.json().catch(() => ({}));
+    } catch (err) {
+      res = { chip: 'NETWORK ERROR' };
+    }
+    saving.delete(el);
+    if (res.ok) {
+      markSaved(el, value);
+      clearTimeout(fresh.get(el));
+      fresh.set(el, setTimeout(() => { fresh.delete(el); paint(el); }, 2500));
+      paint(el);
+      announce(`${labelFor(el)} saved${isPending(el) ? '. Restart needed.' : ''}`);
+    } else {
+      showSaveFailure(el, res);
+    }
+    if (again.delete(el)) commit(el);
+  }
+
+  function markSaved(el, value) {
+    if (el.getAttribute('type') === 'password') {
+      // Never keep a password on screen; the placeholder says one is stored.
+      el.value = '';
+      value = '';
+      el.setAttribute('placeholder', '••••••••');
+    }
+    saved.set(el, value);
+    errs.delete(el);
+    // A switch refused over another field has nothing left to complain about.
+    const page = el.closest('[data-page]');
+    errs.forEach((_, other) => {
+      if (isChoice(other) && other.closest('[data-page]') === page) { errs.delete(other); paint(other); }
+    });
+    paint(el);
+    clearNotice();
+    syncDependents();
+    renderPendingRestart();
+    stateChanged();
+    notifySettingsSaved();
+  }
+
+  function showSaveFailure(el, res) {
+    // A switch or a choice shows what is in force, never a refused value. A
+    // typed value stays, so it can be corrected.
+    if (isChoice(el)) write(el, saved.get(el));
+    const errors = res.errors || {};
+    if (errors[keyOf(el)]) {
+      fail(el, explain(el, errors[keyOf(el)]));
+      return;
+    }
+    // Refused over another field, e.g. enabling Jellyfin before its server
+    // address is set: mark that field too and say why here, so a switch never
+    // snaps back unexplained.
+    const lines = Object.entries(errors).map(([name, msg]) => {
+      const other = el.dataset.adapter
+        ? drawer.querySelector(`[data-adapter="${CSS.escape(el.dataset.adapter)}"][name="${CSS.escape(name)}"]`)
+        : drawer.querySelector(`[data-field="${CSS.escape(name)}"]`);
+      if (!other) return `${name}: ${msg}`;
+      const why = explain(other, msg);
+      errs.set(other, why);
+      paint(other);
+      return `${rowOf(other)?.querySelector('.field-label')?.textContent?.trim() || name}: ${why}`;
+    });
+    fail(el, lines.length ? `Not saved. ${lines.join(' ')}` : noticeText(res.chip || res.error || 'WRITE FAILED'));
+  }
+  function fail(el, text) {
+    errs.set(el, text);
+    paint(el);
+    announce(`${labelFor(el)} not saved. ${text}`);
+    stateChanged();
+  }
+
+  // Rows that only matter for another setting's value (data-when="key=a,b").
+  function syncDependents() {
+    drawer.querySelectorAll('[data-when]').forEach((row) => {
+      const [name, values] = row.dataset.when.split('=');
+      const el = drawer.querySelector(`[data-field="${name}"]`);
+      if (el) row.hidden = !values.split(',').includes(saved.get(el));
+    });
+  }
+
+  function controlOf(ev) {
+    const el = ev.target && ev.target.closest && ev.target.closest(CONTROL);
+    return el && saved.has(el) ? el : null;
+  }
+  document.addEventListener('change', (ev) => {
+    const el = controlOf(ev);
+    if (el && isChoice(el)) commit(el);
+  });
+  document.addEventListener('blur', (ev) => {
+    const el = controlOf(ev);
+    if (el && !isChoice(el)) commit(el);
+  }, true);
+  document.addEventListener('keydown', (ev) => {
+    const el = controlOf(ev);
+    if (!el || isChoice(el)) return;
+    if (ev.key === 'Enter') commit(el);
+    // First Escape puts the saved value back; the next one closes setup.
+    if (ev.key === 'Escape' && (read(el) !== saved.get(el) || errs.has(el))) {
+      ev.preventDefault();
+      undo(el);
+    }
+  });
+  document.addEventListener('click', (ev) => {
+    const el = controlOf(ev);
+    if (!el || !isSwitch(el) || el.disabled) return;
+    ev.preventDefault();
+    write(el, read(el) === 'true' ? 'false' : 'true');
+    commit(el);
   });
 
-  // Switch click handler: optimistic toggle, revert on 4xx.
-  drawer.querySelectorAll('button.switch[data-field]').forEach(btn => {
+  saved.forEach((_, el) => paint(el));
+  syncDependents();
+  renderPendingRestart();
+
+  // ─── Actions ──────────────────────────────────────────────────────────────
+  function showResult(out, ok, text) {
+    if (!out) return;
+    out.className = `action-result shown ${ok ? 'ok' : 'err'}`;
+    out.textContent = text;
+  }
+  // runAction posts once at a time and says what came of it beside the button.
+  function wireAction(btn, out, url, busy, describe) {
+    if (!btn) return;
     btn.addEventListener('click', async () => {
       if (btn.disabled) return;
-      const name = btn.dataset.field;
-      const next = !btn.classList.contains('on');
-      btn.classList.toggle('on', next);
-      btn.setAttribute('aria-pressed', next ? 'true' : 'false');
-      clearFieldError(name);
-      const result = await saveField(name, next ? 'true' : 'false');
-      if (!result) return;
-      if (result.netErr) {
-        // Revert.
-        btn.classList.toggle('on', !next);
-        btn.setAttribute('aria-pressed', !next ? 'true' : 'false');
-        showNotice('NETWORK ERROR', 'err');
-        return;
+      btn.disabled = true;
+      if (out) {
+        out.className = 'action-result shown';
+        out.textContent = busy;
       }
-      const { status, body } = result;
-      if (status >= 200 && status < 300 && body.ok) {
-        flashSaved(btn);
-        if (body.scope === 'reboot') notePendingRestart(labelFor(btn));
-        return;
-      }
-      // Revert + paint error.
-      btn.classList.toggle('on', !next);
-      btn.setAttribute('aria-pressed', !next ? 'true' : 'false');
-      if (body && body.errors && body.errors[name]) {
-        paintFieldError(name, body.errors[name]);
-      } else if (body && body.chip) {
-        showNotice(body.chip, 'err');
-        paintFieldError(name, body.chip);
-      } else {
-        paintFieldError(name, 'save failed');
-      }
-    });
-  });
-
-  // 4C: provider-row switches. The catalog switches deliberately use
-  // data-catalog-field instead of data-field so the existing 4A bridge
-  // switch handler at this same file's button.switch[data-field] selector
-  // does NOT match — otherwise both handlers would fire on click and
-  // the 4A path would POST a stray enabled=true to /ui/settings/bridge.
-  drawer.querySelectorAll('button.switch[data-catalog-provider]').forEach(el => {
-    el.addEventListener('click', async () => {
-      if (el.disabled) return;
-      const id = el.dataset.catalogProvider;
-      const field = el.dataset.catalogField;
-      const next = !el.classList.contains('on');
-      el.classList.toggle('on', next);
-      el.setAttribute('aria-pressed', next ? 'true' : 'false');
-      const form = new URLSearchParams();
-      form.set(field, next ? 'true' : 'false');
-      let body = {};
+      let res;
       try {
-        const res = await fetch(`/ui/settings/catalog/provider/${encodeURIComponent(id)}`, {
-          method: 'POST', body: form, credentials: 'same-origin'
-        });
-        body = await res.json().catch(() => ({}));
-        if (res.ok && body.ok) { flashSaved(el); return; }
+        res = await (await fetch(url, { method: 'POST', credentials: 'same-origin' })).json();
       } catch (_) {
-        body = { chip: 'NETWORK ERROR' };
+        res = { chip: 'NETWORK ERROR' };
       }
-      // Revert optimistic toggle.
-      el.classList.toggle('on', !next);
-      el.setAttribute('aria-pressed', !next ? 'true' : 'false');
-      if (body.errors) {
-        showNotice('BAD INPUT', 'err');
-      } else if (body.error) {
-        showNotice(body.error, 'err');
-      } else if (body.chip) {
-        showNotice(body.chip, 'err');
-      } else {
-        showNotice('WRITE FAILED', 'err');
-      }
-    });
-  });
-
-  // 4C: global HLS-override switch — single switch under the "Per-provider
-  // HLS buffer override" section. Flips hls_buffer_disabled on every Live
-  // provider in one save (server side). Same optimistic-toggle pattern
-  // as the per-provider switches.
-  const directHlsBtn = drawer.querySelector('button.switch[data-catalog-direct-hls]');
-  if (directHlsBtn) directHlsBtn.addEventListener('click', async () => {
-    if (directHlsBtn.disabled) return;
-    const next = !directHlsBtn.classList.contains('on');
-    directHlsBtn.classList.toggle('on', next);
-    directHlsBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
-    const form = new URLSearchParams();
-    form.set('disabled', next ? 'true' : 'false');
-    let body = {};
-    try {
-      const res = await fetch('/ui/settings/catalog/direct-stream-hls-buffer', {
-        method: 'POST', body: form, credentials: 'same-origin'
-      });
-      body = await res.json().catch(() => ({}));
-      if (res.ok && body.ok) { flashSaved(directHlsBtn); return; }
-    } catch (_) {
-      body = { chip: 'NETWORK ERROR' };
-    }
-    directHlsBtn.classList.toggle('on', !next);
-    directHlsBtn.setAttribute('aria-pressed', !next ? 'true' : 'false');
-    if (body.errors) {
-      showNotice('BAD INPUT', 'err');
-    } else if (body.chip) {
-      showNotice(body.chip, 'err');
-    } else {
-      showNotice('WRITE FAILED', 'err');
-    }
-  });
-
-  // Probe action: single-flight, renders result into #probe-mister-result.
-  const probeBtn = document.getElementById('probe-mister-btn');
-  const probeOut = document.getElementById('probe-mister-result');
-
-  function renderProbeResult(out, body) {
-    if (!out) return;
-    out.className = 'action-result shown';
-    if (!body || typeof body !== 'object') {
-      out.classList.add('err');
-      out.textContent = '▸ ERROR · empty response';
-      return;
-    }
-    if (body.ok) {
-      out.classList.add('ok');
-      out.textContent = `▸ ACK in ${body.latency_ms.toFixed(1)}ms · MiSTer ${body.host}:${body.port}`;
-      return;
-    }
-    out.classList.add('err');
-    if (body.error === 'timeout') {
-      const elapsed = body.elapsed_ms ? `${body.elapsed_ms.toFixed(0)}ms` : '1000ms';
-      out.textContent = `▸ NO ACK · ${elapsed} timeout · check host/port`;
-      return;
-    }
-    if (body.chip) {
-      out.textContent = `▸ ${body.chip}`;
-      showNotice(body.chip, 'err');
-      return;
-    }
-    out.textContent = `▸ ERROR · ${body.error || 'unknown'}`;
-  }
-
-  if (probeBtn) {
-    probeBtn.addEventListener('click', async () => {
-      if (probeBtn.disabled) return;
-      probeBtn.disabled = true;
-      if (probeOut) {
-        probeOut.className = 'action-result';
-        probeOut.textContent = '';
-      }
-      let res, body = {};
-      try {
-        res = await fetch('/ui/settings/action/probe-mister', {
-          method: 'POST',
-          credentials: 'same-origin',
-        });
-        body = await res.json();
-      } catch (err) {
-        renderProbeResult(probeOut, { ok: false, error: String(err) });
-        probeBtn.disabled = false;
-        return;
-      }
-      renderProbeResult(probeOut, body);
-      probeBtn.disabled = false;
+      if (res.ok) showResult(out, true, describe(res));
+      else showResult(out, false, res.chip ? noticeText(res.chip) : describe(res));
+      btn.disabled = false;
     });
   }
-
-  // Launch-core action: single-flight, renders into #launch-core-result,
-  // toasts chip responses into the drawer-local notice slot.
-  const launchBtn = document.getElementById('launch-core-btn');
-  const launchOut = document.getElementById('launch-core-result');
-
-  function renderLaunchResult(out, body) {
-    if (!out) return;
-    out.className = 'action-result shown';
-    if (!body || typeof body !== 'object') {
-      out.classList.add('err');
-      out.textContent = '▸ ERROR · empty response';
-      return;
-    }
-    if (body.ok) {
-      out.classList.add('ok');
-      out.textContent = `▸ Core sent · ${body.host || ''}`.trim();
-      return;
-    }
-    if (body.chip) {
-      // Chip responses (NOT READY) toast into the drawer notice slot;
-      // the action-result slot stays empty for chip cases per spec.
-      out.className = 'action-result';
-      out.textContent = '';
-      showNotice(body.chip, 'err');
-      return;
-    }
-    out.classList.add('err');
-    out.textContent = `▸ ERROR · ${body.error || 'unknown'}`;
-  }
-
-  if (launchBtn) {
-    launchBtn.addEventListener('click', async () => {
-      if (launchBtn.disabled) return;
-      launchBtn.disabled = true;
-      if (launchOut) {
-        launchOut.className = 'action-result';
-        launchOut.textContent = '';
-      }
-      let body = {};
-      try {
-        const res = await fetch('/ui/settings/action/launch-core', {
-          method: 'POST',
-          credentials: 'same-origin',
-        });
-        body = await res.json();
-      } catch (err) {
-        renderLaunchResult(launchOut, { ok: false, error: 'network error' });
-        launchBtn.disabled = false;
-        return;
-      }
-      renderLaunchResult(launchOut, body);
-      launchBtn.disabled = false;
+  wireAction(document.getElementById('probe-mister-btn'), document.getElementById('probe-mister-result'),
+    '/ui/settings/action/probe-mister', 'Waiting for the MiSTer…', (res) => {
+      if (res.ok) return `The MiSTer answered in ${res.latency_ms.toFixed(1)} ms (${res.host}:${res.port}).`;
+      if (res.error === 'timeout') return 'No answer. Check the address and port, and that the Groovy core is running.';
+      return `The test failed: ${res.error || 'unknown error'}.`;
     });
-  }
+  wireAction(document.getElementById('launch-core-btn'), document.getElementById('launch-core-result'),
+    '/ui/settings/action/launch-core', 'Loading…', (res) => (
+      res.ok ? `Core loaded on ${res.host}.` : `The core didn’t load: ${res.error || 'unknown error'}.`));
 
-  // 4C: restore-defaults inline two-step confirm. Click ⚠ Reset… → button
-  // row morphs to "[This wipes config.toml.] [Cancel] [Confirm reset]";
-  // confirm POSTs; cancel or 10s armed timeout returns to idle.
-  // DOM construction uses createElement + textContent + replaceChildren
-  // rather than innerHTML — even though the prompt content is fully
-  // static, modeling safe patterns here prevents an implementer from
-  // later interpolating dynamic content into the same code path and
-  // reintroducing an XSS surface.
+  // Reset asks first, in place.
   (function initRestoreDefaults() {
-    const row = document.getElementById('restore-defaults-row');
-    if (!row) return;
-    const idleBtn = document.getElementById('restore-defaults-btn');
-    const result = document.getElementById('restore-defaults-result');
-    if (!idleBtn || !result) return;
-
-    let armTimer = null;
-
-    function toIdle() {
-      if (armTimer) { clearTimeout(armTimer); armTimer = null; }
-      row.classList.remove('confirming');
-      const rightCell = idleBtn.parentElement;
-      rightCell.replaceChildren(idleBtn, result);
-      idleBtn.disabled = false;
-    }
-
-    function toArmed() {
-      row.classList.add('confirming');
-      const rightCell = idleBtn.parentElement;
-      const prompt = document.createElement('span');
-      prompt.className = 'confirm-prompt';
-      prompt.textContent = 'This wipes config.toml. ';
-      const cancelBtn = document.createElement('button');
-      cancelBtn.className = 'action-btn cancel';
-      cancelBtn.type = 'button';
-      cancelBtn.textContent = 'Cancel';
-      cancelBtn.addEventListener('click', toIdle);
-      const confirmBtn = document.createElement('button');
-      confirmBtn.className = 'action-btn confirm';
-      confirmBtn.type = 'button';
-      confirmBtn.textContent = 'Confirm reset';
-      confirmBtn.addEventListener('click', fire);
-      rightCell.replaceChildren(prompt, cancelBtn, confirmBtn, result);
-      armTimer = setTimeout(toIdle, 10_000);
-    }
-
+    const btn = document.getElementById('restore-defaults-btn');
+    const out = document.getElementById('restore-defaults-result');
+    if (!btn || !out) return;
+    const box = node('div', 'field-ask');
+    const line = node('div', 'field-line');
+    const close = () => { box.remove(); btn.hidden = false; btn.focus(); };
+    line.append(key('setup-key small danger', 'Reset settings', fire), key('setup-key small', 'Cancel', close));
+    box.append(node('p', '', 'Reset every setting to its default?'), line);
+    btn.addEventListener('click', () => {
+      btn.hidden = true;
+      out.className = 'action-result';
+      btn.insertAdjacentElement('afterend', box);
+      line.querySelector('button').focus();
+    });
     async function fire() {
-      if (armTimer) { clearTimeout(armTimer); armTimer = null; }
-      row.querySelectorAll('button').forEach(b => { b.disabled = true; });
-      result.className = 'action-result';
-      result.textContent = '';
-      let body = {};
+      let res = {};
       try {
-        const res = await fetch('/ui/settings/action/restore-defaults', {
-          method: 'POST', credentials: 'same-origin'
-        });
-        body = await res.json().catch(() => ({}));
-        if (res.ok && body.ok && body.scope === 'reboot') {
-          toIdle();
-          result.className = 'action-result shown ok';
-          result.textContent = '▸ Defaults restored · restart the bridge to apply';
-          notePendingRestart('All settings (reset to defaults)');
-          return;
-        }
+        const r = await fetch('/ui/settings/action/restore-defaults', { method: 'POST', credentials: 'same-origin' });
+        res = await r.json().catch(() => ({}));
       } catch (_) {
-        body = { chip: 'NETWORK ERROR' };
+        res = { chip: 'NETWORK ERROR' };
       }
-      toIdle();
-      if (body.chip) {
-        showNotice(body.chip, 'err');
-      } else if (body.error) {
-        result.className = 'action-result shown err';
-        result.textContent = `▸ ERROR · ${body.error}`;
+      close();
+      if (res.ok) {
+        showResult(out, true, 'Defaults restored. Restart the bridge to load them.');
+        noteReset();
+        stateChanged();
       } else {
-        result.className = 'action-result shown err';
-        result.textContent = '▸ ERROR · unknown';
+        showResult(out, false, noticeText(res.chip || res.error || 'WRITE FAILED'));
       }
     }
-
-    idleBtn.addEventListener('click', toArmed);
   })();
-
-  // Adapter save handlers — mirror the 4A bridge handlers but POST to
-  // /ui/settings/adapter/{adapter} with the adapter name pulled
-  // from the data-adapter attribute. [data-field] and [data-adapter]
-  // never coexist on one element, so bridge + adapter paths never both fire.
-
-  document.addEventListener('click', (ev) => {
-    const sw = ev.target.closest('button.switch[data-adapter]');
-    if (!sw) return;
-    ev.preventDefault();
-    toggleAdapterSwitch(sw);
-  });
-
-  document.addEventListener('blur', (ev) => {
-    const inp = ev.target.closest && ev.target.closest('input.field-input[data-adapter]');
-    if (!inp) return;
-    saveAdapterField(inp);
-  }, true);
-
-  async function toggleAdapterSwitch(btn) {
-    const adapter = btn.getAttribute('data-adapter');
-    const key = btn.getAttribute('name');
-    const wasOn = btn.classList.contains('on');
-    btn.classList.toggle('on');
-    btn.setAttribute('aria-pressed', wasOn ? 'false' : 'true');
-    const body = new URLSearchParams();
-    body.set(key, wasOn ? 'false' : 'true');
-    try {
-      const res = await fetch(`/ui/settings/adapter/${encodeURIComponent(adapter)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString(),
-      });
-      const payload = await res.json();
-      if (!payload.ok) {
-        btn.classList.toggle('on', wasOn); // revert optimistic toggle to pre-click state
-        btn.setAttribute('aria-pressed', wasOn ? 'true' : 'false');
-      }
-      syncSourceStatus(btn);
-      handleAdapterSaveResponse(btn, payload);
-    } catch (e) {
-      btn.classList.toggle('on', wasOn);
-      btn.setAttribute('aria-pressed', wasOn ? 'true' : 'false');
-      syncSourceStatus(btn);
-      showNotice('NETWORK ERROR', 'err');
-    }
-  }
-
-  // A Sources card header shows the server-rendered status (e.g.
-  // "CAST · LISTENING") beside its enable switch; keep the two in step
-  // after a toggle instead of leaving the header stale until reload.
-  function syncSourceStatus(btn) {
-    const head = btn.closest('.source-head');
-    const status = head && head.querySelector('[data-source-status]');
-    if (!status) return;
-    const on = btn.classList.contains('on');
-    status.textContent = status.textContent.replace(/LISTENING|DISABLED/, on ? 'LISTENING' : 'DISABLED');
-  }
-
-  async function saveAdapterField(inp) {
-    const adapter = inp.getAttribute('data-adapter');
-    const key = inp.getAttribute('name');
-    if (inp.dataset.lastSaved === inp.value) return;
-    // Byte ceilings edit in GB/MB; the wire value stays raw bytes (same
-    // data-bytes-scale contract as the bridge fields above).
-    let wireValue = inp.value;
-    const bytesScale = inp.dataset.bytesScale;
-    if (bytesScale && inp.value.trim() !== '') {
-      const human = parseFloat(inp.value);
-      if (Number.isFinite(human)) wireValue = String(Math.round(human * Number(bytesScale)));
-    }
-    const body = new URLSearchParams();
-    body.set(key, wireValue);
-    try {
-      const res = await fetch(`/ui/settings/adapter/${encodeURIComponent(adapter)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString(),
-      });
-      const payload = await res.json();
-      handleAdapterSaveResponse(inp, payload);
-      if (payload.ok) inp.dataset.lastSaved = inp.value;
-    } catch (e) {
-      showNotice('NETWORK ERROR', 'err');
-    }
-  }
-
-  function handleAdapterSaveResponse(target, payload) {
-    const key = target.getAttribute('name');
-    // Adapter keys repeat across adapters (enabled, device_name), so errors
-    // paint on the control that saved, not the first [name] in the drawer.
-    if (payload.ok) {
-      notifySettingsSaved();
-      flashSaved(target);
-      if (payload.scope === 'reboot') notePendingRestart(labelFor(target));
-      clearFieldErrorOn(target);
-      return;
-    }
-    if (payload.errors) {
-      const msg = payload.errors[key];
-      if (msg) {
-        paintFieldErrorOn(target, msg);
-        return;
-      }
-      // Rejected over a different field than the one saved (e.g. enabling
-      // Jellyfin before its Server URL is set). Paint each message on its own
-      // field when it is in this adapter's pane, and say why in the notice so
-      // a toggle never snaps back unexplained.
-      const adapter = target.getAttribute('data-adapter');
-      const lines = [];
-      for (const [k, m] of Object.entries(payload.errors)) {
-        const el = drawer.querySelector(`[data-adapter="${CSS.escape(adapter)}"][name="${CSS.escape(k)}"]`);
-        if (el) paintFieldErrorOn(el, m);
-        lines.push(`${el ? labelFor(el) : k}: ${m}`);
-      }
-      if (lines.length) showNotice(lines.join(' · '), 'err');
-      return;
-    }
-    if (payload.chip) {
-      showNotice(payload.chip, 'err');
-    }
-  }
 
   // Streams-refresh action handler: single-flight, renders result into
   // #streams-refresh-result. Toasts chip errors into the drawer notice slot.
@@ -823,7 +536,7 @@
     btn.disabled = true;
     const slot = document.getElementById('streams-refresh-result');
     if (slot) {
-      slot.textContent = '…';
+      slot.textContent = 'Refreshing…';
       slot.classList.remove('ok', 'err', 'shown');
       slot.classList.add('shown');
     }
@@ -835,9 +548,8 @@
           slot.textContent = payload.summary || 'Refreshed';
           slot.classList.add('ok');
         } else if (payload.chip) {
-          showNotice(payload.chip, 'err');
-          slot.textContent = '';
-          slot.classList.remove('shown');
+          slot.textContent = noticeText(payload.chip);
+          slot.classList.add('err');
         } else if (payload.error) {
           slot.textContent = payload.error;
           slot.classList.add('err');
@@ -859,91 +571,76 @@
   // LinkView object. Untrusted strings (error, linkedAs, code) go through
   // textContent — never innerHTML — so remote/operator text can't inject markup.
 
-  function el(tag, cls, text) {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  }
-
   function renderLinkView(container, view) {
     container.setAttribute('data-link-kind', view.kind || '');
     container.setAttribute('data-link-phase', view.phase || '');
     container.replaceChildren();
-    container.appendChild(el('h5', 'settings-subhead', 'Account'));
-
+    const linkKey = (cls, text, action) => {
+      const btn = node('button', cls, text);
+      btn.type = 'button';
+      btn.setAttribute('data-link-action', action);
+      return btn;
+    };
     if (view.phase === 'linked') {
-      const line = el('div', 'link-line ok');
-      line.appendChild(el('span', 'link-status', view.linkedAs ? `✓ Linked as ${view.linkedAs}` : '✓ Linked'));
-      const btn = el('button', 'action-btn ghost', 'Unlink');
-      btn.type = 'button'; btn.setAttribute('data-link-action', 'unlink');
-      line.appendChild(btn);
+      const line = node('div', 'link-line ok');
+      line.appendChild(node('span', 'link-status', view.linkedAs ? `Linked as ${view.linkedAs}` : 'Linked'));
+      line.appendChild(linkKey('setup-key small', 'Unlink', 'unlink'));
       container.appendChild(line);
-      if (view.error) container.appendChild(el('div', 'link-warn', view.error));
-      return;
-    }
-    if (view.phase === 'pending') {
-      if (view.kind === 'pin') {
-        const wrap = el('div', 'link-pin-wrap');
-        wrap.appendChild(el('div', 'help', 'Enter this code at plex.tv/link:'));
-        wrap.appendChild(el('div', 'link-pin', view.code || ''));
-        const c = el('div', 'link-count');
-        c.setAttribute('data-link-expires', String(view.expiresInSec || 0));
-        c.appendChild(document.createTextNode('expires in '));
-        c.appendChild(el('span', 'link-count-val', String(view.expiresInSec || 0)));
-        c.appendChild(document.createTextNode('s'));
-        wrap.appendChild(c);
-        wrap.appendChild(el('div', 'link-waiting', '● waiting for plex.tv…'));
-        container.appendChild(wrap);
-      } else {
-        container.appendChild(el('div', 'link-waiting', '↻ Linking…'));
-      }
-      return;
-    }
-    if (view.phase === 'unlinked' && view.kind === 'pin') {
-      const line = el('div', 'link-line');
-      const left = el('div');
-      left.appendChild(el('span', 'badge off', 'OFF · not linked'));
-      left.appendChild(el('div', 'help', 'Link this bridge to your Plex account to receive casts.'));
-      line.appendChild(left);
-      const btn = el('button', 'action-btn', 'Link Plex Account');
-      btn.type = 'button'; btn.setAttribute('data-link-action', 'start');
-      line.appendChild(btn);
+      if (view.error) container.appendChild(node('div', 'link-warn', view.error));
+    } else if (view.phase === 'pending' && view.kind === 'pin') {
+      const wrap = node('div', 'link-pin-wrap');
+      const where = node('p', null, 'Enter this code at ');
+      where.appendChild(node('b', null, 'plex.tv/link'));
+      wrap.appendChild(where);
+      wrap.appendChild(node('div', 'link-pin', view.code || ''));
+      const left = node('div', 'link-count', 'Waiting for Plex. The code lasts ');
+      left.setAttribute('data-link-expires', String(view.expiresInSec || 0));
+      left.appendChild(node('span', 'link-count-val', String(view.expiresInSec || 0)));
+      left.appendChild(document.createTextNode(' more seconds.'));
+      wrap.appendChild(left);
+      container.appendChild(wrap);
+    } else if (view.phase === 'pending') {
+      container.appendChild(node('div', 'link-count', 'Linking…'));
+    } else if (view.phase === 'error' && view.kind === 'pin') {
+      const line = node('div', 'link-line err');
+      line.appendChild(node('span', 'link-status', `Not linked. ${view.error || ''}`.trim()));
+      line.appendChild(linkKey('setup-key small', 'Try again', 'start'));
       container.appendChild(line);
-      return;
+    } else if (view.kind === 'pin') {
+      container.appendChild(linkKey('setup-key go', 'Link Plex account', 'start'));
+      container.appendChild(node('p', 'link-count', 'Not linked. Link it to receive casts.'));
+    } else if (view.phase === 'unlinked' && view.needsServerURL) {
+      container.appendChild(node('p', 'link-count', 'Add the server address first, then sign in here.'));
+    } else {
+      container.appendChild(credentialForm(view));
     }
-    if (view.kind === 'credential' && view.phase === 'unlinked' && view.needsServerURL) {
-      container.appendChild(el('div', 'help', 'Set a Server URL in the fields below — it saves automatically — then link.'));
-      return;
-    }
-    // credential unlinked-with-url OR error → form
-    const form = el('form', 'link-credform');
+    stateChanged();
+  }
+
+  function credentialForm(view) {
+    const form = node('form', 'link-credform');
     form.setAttribute('data-link-action', 'start');
     (view.fields || []).forEach((f) => {
-      const row = el('div', 'field-row');
-      row.appendChild(el('label', null, f.label));
-      const inp = el('input', 'field-input');
+      const label = node('label', 'link-field');
+      label.appendChild(node('span', null, f.label));
+      const inp = node('input', 'field-input');
       inp.type = f.kind === 'secret' ? 'password' : 'text';
       inp.setAttribute('data-link-field', f.key);
       inp.setAttribute('name', f.key);
       inp.setAttribute('autocomplete', 'off');
-      row.appendChild(inp);
-      row.appendChild(el('span'));
-      form.appendChild(row);
+      label.appendChild(inp);
+      form.appendChild(label);
     });
-    if (view.error) form.appendChild(el('div', 'link-warn', view.error));
-    const actionRow = el('div', 'field-row action-row');
-    actionRow.appendChild(el('label'));
-    const submit = el('button', 'action-btn', 'Link ▸');
-    submit.type = 'submit'; submit.setAttribute('data-link-submit', '');
-    actionRow.appendChild(submit);
-    actionRow.appendChild(el('span'));
-    form.appendChild(actionRow);
-    container.appendChild(form);
+    if (view.error) form.appendChild(node('div', 'link-warn', view.error));
+    const submit = node('button', 'setup-key go', 'Link account');
+    submit.type = 'submit';
+    submit.setAttribute('data-link-submit', '');
+    form.appendChild(submit);
+    return form;
   }
 
-  function adapterOfLink(node) {
-    const sec = node.closest('[data-adapter-section]');
+  function adapterOfLink(n) {
+    const sec = n.closest('[data-adapter-section]');
     return sec ? sec.getAttribute('data-adapter-section') : null;
   }
 
@@ -998,11 +695,10 @@
     // live form, so we can rebuild it (submit re-enabled, inputs cleared) if the
     // link fails — otherwise "Linking…" stays stuck with no way to retry.
     const fields = Array.from(form.querySelectorAll('[data-link-field]')).map((inp) => {
-      const row = inp.closest('.field-row');
-      const label = row && row.querySelector('label');
+      const label = inp.closest('.link-field');
       return {
         key: inp.getAttribute('data-link-field'),
-        label: label ? label.textContent : inp.getAttribute('data-link-field'),
+        label: label ? label.textContent.trim() : inp.getAttribute('data-link-field'),
         kind: inp.type === 'password' ? 'secret' : 'text',
       };
     });
@@ -1031,7 +727,7 @@
   // One poller per adapter. Uses setTimeout (never setInterval) so a slow
   // network response cannot stack concurrent requests. Stops on terminal
   // phase (linked|error), on expiry (expiresInSec ≤ 0), on explicit
-  // stopPoll/stopAllPolls, or when the drawer/Adapters pane is hidden.
+  // stopPoll/stopAllPolls, or when the setup screen is closed.
 
   // pollers: adapter name → { container, stopped, timer }
   const pollers = {};
@@ -1090,14 +786,25 @@
     Object.keys(pollers).forEach(stopPoll);
   }
 
-  // Expose internals for Tasks 25-27 and tests.
-  window.Chassis.settings.saveField = saveField;
-  window.Chassis.settings.paintFieldError = paintFieldError;
-  window.Chassis.settings.clearFieldError = clearFieldError;
-  window.Chassis.settings.markHasValue = markHasValue;
+  // For settings-nav.js: what to show in the menu, and coming and going.
+  Object.assign(window.Chassis.settings, {
+    value: (el) => saved.get(el),
+    problems: () => Array.from(errs.keys()).filter((el) => !isChoice(el)),
+    pending: pendingRestart,
+    airing,
+    // Leaving a page answers its open questions with "Keep playing".
+    leave() {
+      Array.from(asks).forEach(undo);
+      stopAllPolls();
+    },
+    enter(page) {
+      page.querySelectorAll('.settings-link[data-link-phase="pending"][data-link-kind="pin"]')
+        .forEach((link) => startPoll(adapterOfLink(link), link));
+    },
+    markSaved: (el) => { if (el && saved.has(el)) markSaved(el, read(el)); },
+  });
   window.Chassis.settings.showNotice = showNotice;
   window.Chassis.settings.flashSaved = flashSaved;
-  window.Chassis.settings.notePendingRestart = notePendingRestart;
   window.Chassis.settings.labelFor = labelFor;
   window.Chassis.settings.clearNotice = clearNotice;
   window.Chassis.settings.renderLinkView = renderLinkView;
@@ -1155,7 +862,7 @@ function renderHostTags(hosts) {
   const ed = urlHostEditor();
   if (!ed) return;
   const list = ed.querySelector('.tag-list');
-  const addBtn = list.querySelector('.tag.add');
+  const addBtn = list.querySelector('[data-add-host]');
   list.querySelectorAll('.tag[data-host]').forEach((t) => t.remove());
   for (const h of hosts) {
     const span = document.createElement('span');
@@ -1167,7 +874,9 @@ function renderHostTags(hosts) {
     x.className = 'x';
     x.setAttribute('data-remove-host', h);
     x.setAttribute('aria-label', `Remove ${h}`);
-    x.textContent = '✕';
+    const cross = document.createElement('i');
+    cross.className = 'msg-icon close';
+    x.appendChild(cross);
     span.appendChild(x);
     list.insertBefore(span, addBtn);
   }
@@ -1304,19 +1013,22 @@ function renderLocalFilesLibraries(libs) {
     name.setAttribute('autocomplete', 'off');
     name.setAttribute('aria-label', 'Library name');
     name.value = lib.name || '';
-    const root = lfEl('input', 'field-input path');
+    const root = lfEl('input', 'field-input');
     root.setAttribute('data-localfiles-library-root', '');
     root.setAttribute('placeholder', '/media/movies');
     root.setAttribute('autocomplete', 'off');
     root.setAttribute('aria-label', 'Library folder');
     root.value = lib.root || '';
-    const rm = lfEl('button', 'action-btn ghost', 'Remove');
+    const rm = lfEl('button', 'setup-key small', 'Remove');
     rm.type = 'button';
     rm.setAttribute('data-localfiles-remove-library', '');
     row.append(name, root, rm);
     list.insertBefore(row, add);
   });
 
+  // Nothing to browse until a folder is saved.
+  const browser = sec.querySelector('[data-localfiles-browser]');
+  if (browser) browser.hidden = !(libs || []).some((lib) => lib.name && lib.root);
   const select = sec.querySelector('[data-localfiles-browse-lib]');
   if (select) {
     const current = select.value || '';
@@ -1335,6 +1047,7 @@ function renderLocalFilesLibraries(libs) {
 }
 
 let localFilesSavePromise = null;
+let localFilesSaved = JSON.stringify(localFilesLibraries());
 
 async function saveLocalFilesLibraries() {
   if (localFilesSavePromise) return localFilesSavePromise;
@@ -1357,6 +1070,7 @@ async function saveLocalFilesLibraries() {
       }
       const libraries = payload.libraries || [];
       renderLocalFilesLibraries(libraries);
+      localFilesSaved = JSON.stringify(localFilesLibraries());
       window.Chassis?.localFiles?.setLibraries?.(libraries);
       const libRow = document.querySelector('[data-localfiles-libraries]');
       if (libRow) window.Chassis.settings.flashSaved?.(libRow);
@@ -1385,10 +1099,15 @@ async function browseLocalFiles(path) {
   if (!sec) return;
   const lib = sec.querySelector('[data-localfiles-browse-lib]')?.value || '';
   if (!lib) {
-    paintLocalFilesErr('browse', 'no library selected');
+    paintLocalFilesErr('browse', 'Choose a folder first.');
     return;
   }
   clearLocalFilesErr('browse');
+  const power = sec.querySelector('[name="enabled"]');
+  if (power && !power.classList.contains('on')) {
+    paintLocalFilesErr('browse', 'Turn on Local files first.');
+    return;
+  }
   const body = new URLSearchParams();
   body.set('lib', lib);
   body.set('path', path || '');
@@ -1400,7 +1119,8 @@ async function browseLocalFiles(path) {
     });
     const payload = await res.json().catch(() => ({}));
     if (!payload.ok) {
-      paintLocalFilesErr('browse', payload.error || payload.chip || 'browse failed');
+      // The server gives no reason, only that it could not be read.
+      paintLocalFilesErr('browse', 'The bridge can’t read that folder.');
       return;
     }
     localFilesPath = path || '';
@@ -1459,10 +1179,10 @@ async function castLocalFile(path) {
     });
     const payload = await res.json().catch(() => ({}));
     if (!payload.ok) {
-      paintLocalFilesErr('browse', payload.error || payload.chip || 'cast failed');
+      paintLocalFilesErr('browse', 'The bridge can’t play that file.');
       return;
     }
-    window.Chassis.settings.showNotice('CAST STARTED', 'ok');
+    window.Chassis.settings.showNotice('Playing on the CRT.', 'ok');
     const modal = localFilesModal();
     if (modal) {
       modal.classList.remove('localfiles-open');
@@ -1519,6 +1239,9 @@ document.addEventListener('click', async (ev) => {
 document.addEventListener('blur', (ev) => {
   const inp = ev.target.closest && ev.target.closest('[data-localfiles-library-name], [data-localfiles-library-root]');
   if (!inp || !localFilesSection()?.contains(inp)) return;
+  // A folder needs both its name and its path, so wait for the second one.
+  const libs = localFilesLibraries();
+  if (JSON.stringify(libs) === localFilesSaved || libs.some((lib) => !lib.name || !lib.root)) return;
   saveLocalFilesLibraries();
 }, true);
 // 4F — URL cookies widget. Explicit Save/Clear; repaint pill from response.
@@ -1532,11 +1255,9 @@ function paintCookiePill(cookie) {
   const pill = w.querySelector('[data-cookies-pill]');
   if (!pill) return;
   if (cookie && cookie.loaded) {
-    pill.classList.remove('dim');
-    pill.textContent = `${cookie.bytes} B · set ${cookie.set_at}`;
+    pill.textContent = `${cookie.bytes} bytes saved ${cookie.set_at}`;
   } else {
-    pill.classList.add('dim');
-    pill.textContent = 'not loaded';
+    pill.textContent = 'None saved';
   }
 }
 

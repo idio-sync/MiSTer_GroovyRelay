@@ -1,130 +1,69 @@
 {{- define "settings-av" -}}
-<div class="settings-pane" data-pane="av" role="tabpanel" id="settings-pane-av" aria-labelledby="settings-tab-av">
-
+<section class="settings-page" data-page="picture" aria-labelledby="page-picture" hidden>
+  {{ template "settings-page-head" (dict "ID" "picture" "Title" "Picture" "Desc" "What the CRT shows: format, size, flicker and overlays.") }}
   <div class="settings-section">
-    <h4>Video</h4>
-    {{ field (dict
-      "Name" "video_modeline" "Type" "select" "Label" "Output mode"
-      "Help" "CRT video mode. PAL modes work over the wire but aren't tested on real PAL CRTs."
-      "Value" .Bridge.Video.Modeline
-      "Scope" "recast"
-      "Options" (options
-        (dict "Value" "NTSC_480i" "Label" "NTSC 480i (interlaced)")
-        (dict "Value" "NTSC_240p" "Label" "NTSC 240p (progressive)")
-        (dict "Value" "PAL_576i" "Label" "PAL 576i (experimental)")
-        (dict "Value" "PAL_288p" "Label" "PAL 288p (experimental)"))
-      "Error" (errOf .Errors "video_modeline")) }}
-    {{ field (dict
-      "Name" "video_interlace_field_order" "Type" "select" "Label" "Field order"
-      "Help" "Flip this if the picture shimmers or combs on the CRT. Takes effect immediately, even mid-cast."
-      "Value" .Bridge.Video.InterlaceFieldOrder
-      "Scope" "hot"
-      "Options" (options
-        (dict "Value" "bff" "Label" "Bottom field first (BFF)")
-        (dict "Value" "tff" "Label" "Top field first (TFF)"))
-      "Error" (errOf .Errors "video_interlace_field_order")) }}
-    {{ field (dict
-      "Name" "video_aspect_mode" "Type" "select" "Label" "Aspect"
-      "Help" "How widescreen sources fit the 4:3 frame."
-      "Value" .Bridge.Video.AspectMode
-      "Scope" "recast"
-      "Options" (options
-        (dict "Value" "auto" "Label" "Auto (crop detected black bars)")
-        (dict "Value" "letterbox" "Label" "Letterbox")
-        (dict "Value" "zoom" "Label" "Zoom (fill 4:3)"))
-      "Error" (errOf .Errors "video_aspect_mode")) }}
-    {{ field (dict
-      "Name" "video_interlace_filter" "Type" "select" "Label" "Flicker filter"
-      "Help" "Softens one-line horizontal detail (subtitles, text, thin lines) so it doesn't flicker on interlaced modes. Light is barely softer; Full removes the flicker entirely."
-      "Value" .Bridge.Video.EffectiveInterlaceFilter
-      "Scope" "recast"
-      "Options" (options
-        (dict "Value" "light" "Label" "Light (recommended)")
-        (dict "Value" "full" "Label" "Full")
-        (dict "Value" "off" "Label" "Off"))
-      "Error" (errOf .Errors "video_interlace_filter")) }}
-    {{ field (dict
-      "Name" "video_pause_hold_minutes" "Type" "number" "Label" "Hold picture on pause"
-      "Help" "Keeps the paused frame on the CRT instead of closing the video, then hands the screen back to the MiSTer after this many minutes so a still picture can't mark the tube. 10 minutes covers most pauses; 0 turns it off."
-      "Value" (itoa .Bridge.Video.PauseHoldMinutes)
-      "Scope" "hot" "InputWidth" "90px" "Unit" "min"
-      "Min" "0" "Max" "120" "Step" "1"
-      "Error" (errOf .Errors "video_pause_hold_minutes")) }}
-    {{ field (dict
-      "Name" "video_codec" "Type" "select" "Label" "Compression"
-      "Help" "How each frame is packed for the MiSTer. Auto uses LZ4 today. NLC needs the GroovyNLC core and falls back to LZ4 on the original core."
-      "Value" .Bridge.Video.EffectiveCodec
-      "Scope" "recast"
-      "Options" (options
-        (dict "Value" "auto" "Label" "Auto (recommended)")
-        (dict "Value" "lz4" "Label" "LZ4")
-        (dict "Value" "raw" "Label" "Raw (uncompressed)")
-        (dict "Value" "nlc" "Label" "NLC (GroovyNLC core only)"))
-      "Error" (errOf .Errors "video_codec")) }}
-    {{ field (dict
-      "Name" "video_nlc_near" "Type" "select" "Label" "NLC quality"
-      "Help" "Only used when compression is NLC. Higher levels use less bandwidth but alter the picture slightly."
-      "Value" (itoa .Bridge.Video.NLCNear)
-      "Scope" "recast"
-      "Options" (options
-        (dict "Value" "0" "Label" "Lossless (0)")
-        (dict "Value" "1" "Label" "Near-lossless 1")
-        (dict "Value" "2" "Label" "Near-lossless 2")
-        (dict "Value" "3" "Label" "Near-lossless 3"))
-      "Error" (errOf .Errors "video_nlc_near")) }}
-    {{ field (dict
-      "Name" "video_nlc_pack" "Type" "select" "Label" "NLC packing"
-      "Help" "Only used when compression is NLC."
-      "Value" .Bridge.Video.EffectiveNLCPack
-      "Scope" "recast"
-      "Options" (options
-        (dict "Value" "tiled" "Label" "Tiled (recommended)")
-        (dict "Value" "rice" "Label" "Rice (needs a Rice-capable GroovyNLC build)"))
-      "Error" (errOf .Errors "video_nlc_pack")) }}
-    {{ field (dict
-      "Name" "video_delta_lz4_enabled" "Type" "switch" "Label" "Delta-LZ4"
-      "Help" "Experimental. Sends only what changed between frames when that is smaller than a full LZ4 frame. Can freeze the picture after dropped frames; leave off unless you are testing. Applies only when compression is Auto or LZ4."
-      "Value" (boolStr .Bridge.Video.DeltaLZ4Enabled)
-      "Scope" "recast") }}
-  </div>
-
-  <div class="settings-section calib" data-calibration>
-    <h4>Picture size &amp; position</h4>
-    <div class="field-row action-field">
-      <label>Calibrate <span class="help">Puts a test pattern on the CRT so you can shrink and centre the picture by eye. Available while nothing is playing.</span></label>
-      <div>
-        <button class="action-btn primary" type="button" data-calib-start>&#9656; Calibrate on CRT</button>
-        <div class="calib-note" data-calib-busy hidden>Stop the current cast to calibrate.</div>
-      </div>
-    </div>
-    <div class="calib-fields" data-calib-fields>
+    <h3>Format</h3>
+    <div class="settings-rows">
       {{ field (dict
-        "Name" "video_picture_h_size" "Type" "number" "Label" "Picture width"
-        "Help" "Shrink the picture if your CRT cuts off the left and right edges."
+        "Name" "video_modeline" "Type" "select" "Label" "Output mode"
+        "Help" "PAL modes work but aren’t tested on real PAL CRTs."
+        "Value" .Bridge.Video.Modeline
+        "Scope" "recast" "Words" "resolution modeline"
+        "Options" (options
+          (dict "Value" "NTSC_480i" "Label" "NTSC 480i (interlaced)")
+          (dict "Value" "NTSC_240p" "Label" "NTSC 240p (progressive)")
+          (dict "Value" "PAL_576i" "Label" "PAL 576i (experimental)")
+          (dict "Value" "PAL_288p" "Label" "PAL 288p (experimental)"))
+        "Error" (errOf .Errors "video_modeline")) }}
+      {{ field (dict
+        "Name" "video_aspect_mode" "Type" "keys" "Label" "Widescreen video"
+        "Help" "How wide video fits a 4:3 screen. Auto crops black bars it detects."
+        "Value" .Bridge.Video.AspectMode
+        "Scope" "recast" "Words" "aspect ratio"
+        "Options" (options
+          (dict "Value" "auto" "Label" "Auto")
+          (dict "Value" "letterbox" "Label" "Letterbox")
+          (dict "Value" "zoom" "Label" "Zoom to fill"))
+        "Error" (errOf .Errors "video_aspect_mode")) }}
+    </div>
+  </div>
+  <div class="settings-section calib" data-calibration>
+    <h3>Size and position</h3>
+    <div class="calib-preview" data-calib-preview-box>
+      <div class="calib-diagram" aria-hidden="true"><div class="calib-picture" data-calib-preview></div></div>
+      <p class="section-intro">A preview of the size and position below. Fine-tune on the CRT itself.</p>
+    </div>
+    <div class="settings-rows" data-calib-fields>
+      <div class="field-row" data-key="calibrate" data-words="test pattern overscan">
+        <div class="field-text"><span class="field-label">Calibrate by eye</span><p class="help">Shows a test pattern so you can size and centre the picture. Only while nothing is playing.</p></div>
+        <div class="field-ctl">
+          <button class="setup-key go" type="button" data-calib-start>Calibrate on CRT</button>
+          <p class="calib-note" data-calib-busy hidden>Stop playback to calibrate.</p>
+        </div>
+      </div>
+      {{ field (dict
+        "Name" "video_picture_h_size" "Type" "number" "Label" "Width"
+        "Help" "Lower this if the left and right edges are cut off."
         "Value" (ftoa .Bridge.Video.EffectivePictureHSize)
-        "Scope" "recast" "InputWidth" "90px" "Unit" "%"
-        "Min" "80" "Max" "100" "Step" "0.5"
+        "Scope" "recast" "Unit" "%" "Min" "80" "Max" "100" "Step" "0.5" "Words" "overscan picture"
         "Error" (errOf .Errors "video_picture_h_size")) }}
       {{ field (dict
-        "Name" "video_picture_v_size" "Type" "number" "Label" "Picture height"
-        "Help" "Shrink the picture if your CRT cuts off the top and bottom edges."
+        "Name" "video_picture_v_size" "Type" "number" "Label" "Height"
+        "Help" "Lower this if the top and bottom edges are cut off."
         "Value" (ftoa .Bridge.Video.EffectivePictureVSize)
-        "Scope" "recast" "InputWidth" "90px" "Unit" "%"
-        "Min" "80" "Max" "100" "Step" "0.5"
+        "Scope" "recast" "Unit" "%" "Min" "80" "Max" "100" "Step" "0.5" "Words" "overscan picture"
         "Error" (errOf .Errors "video_picture_v_size")) }}
       {{ field (dict
         "Name" "video_picture_h_offset" "Type" "number" "Label" "Horizontal position"
-        "Help" "Moves the picture right (+) or left (−) to centre it on your CRT."
+        "Help" "Positive moves the picture right."
         "Value" (itoa .Bridge.Video.PictureHOffset)
-        "Scope" "recast" "InputWidth" "90px" "Unit" "px"
-        "Min" "-72" "Max" "72" "Step" "1"
+        "Scope" "recast" "Unit" "px" "Min" "-72" "Max" "72" "Step" "1" "Words" "offset centre"
         "Error" (errOf .Errors "video_picture_h_offset")) }}
       {{ field (dict
         "Name" "video_picture_v_offset" "Type" "number" "Label" "Vertical position"
-        "Help" "Moves the picture down (+) or up (−) to centre it on your CRT."
+        "Help" "Positive moves the picture down."
         "Value" (itoa .Bridge.Video.PictureVOffset)
-        "Scope" "recast" "InputWidth" "90px" "Unit" "lines"
-        "Min" "-28" "Max" "28" "Step" "1"
+        "Scope" "recast" "Unit" "lines" "Min" "-28" "Max" "28" "Step" "1" "Words" "offset centre"
         "Error" (errOf .Errors "video_picture_v_offset")) }}
     </div>
     <div class="calib-pad" data-calib-pad role="group" aria-labelledby="calib-pad-title" hidden>
@@ -135,15 +74,15 @@
       <div class="calib-body">
         <div class="calib-controls">
           <div class="calib-mode" role="group" aria-label="Adjust">
-            <button class="panel-key" type="button" data-calib-mode="position" aria-pressed="true">Position</button>
-            <button class="panel-key" type="button" data-calib-mode="size" aria-pressed="false">Size</button>
+            <button class="setup-key" type="button" data-calib-mode="position" aria-pressed="true">Position</button>
+            <button class="setup-key" type="button" data-calib-mode="size" aria-pressed="false">Size</button>
           </div>
           <div class="calib-dpad" data-calib-dpad>
-            <button class="panel-key calib-key calib-up" type="button" data-calib-dir="up">&#9650;</button>
-            <button class="panel-key calib-key calib-left" type="button" data-calib-dir="left">&#9664;</button>
-            <button class="panel-key calib-key calib-centre" type="button" data-calib-centre>CTR</button>
-            <button class="panel-key calib-key calib-right" type="button" data-calib-dir="right">&#9654;</button>
-            <button class="panel-key calib-key calib-down" type="button" data-calib-dir="down">&#9660;</button>
+            <button class="setup-key calib-key calib-up" type="button" data-calib-dir="up"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3.5 10.5 4.5-5 4.5 5"/></svg></button>
+            <button class="setup-key calib-key calib-left" type="button" data-calib-dir="left">{{ icon "back" }}</button>
+            <button class="setup-key calib-key calib-centre" type="button" data-calib-centre>Centre</button>
+            <button class="setup-key calib-key calib-right" type="button" data-calib-dir="right">{{ icon "right" }}</button>
+            <button class="setup-key calib-key calib-down" type="button" data-calib-dir="down">{{ icon "down" }}</button>
           </div>
         </div>
         <div class="calib-diagram" aria-hidden="true"><div class="calib-picture" data-calib-picture></div></div>
@@ -156,55 +95,96 @@
       </div>
       <p class="calib-hint">Adjust until the white border just shows on all four edges and the circle looks round. Arrow keys work too; hold Shift for bigger steps.</p>
       <div class="calib-actions">
-        <button class="action-btn ghost" type="button" data-calib-reset>Reset</button>
+        <button class="setup-key small" type="button" data-calib-reset>Reset</button>
         <span class="calib-spacer"></span>
-        <button class="action-btn" type="button" data-calib-resume hidden>&#9656; Resume on CRT</button>
-        <button class="action-btn ghost" type="button" data-calib-cancel>Cancel</button>
-        <button class="action-btn primary" type="button" data-calib-save>Save</button>
+        <button class="setup-key small" type="button" data-calib-resume hidden>Resume on CRT</button>
+        <button class="setup-key small" type="button" data-calib-cancel>Cancel</button>
+        <button class="setup-key small go" type="button" data-calib-save>Save</button>
       </div>
     </div>
   </div>
-
   <div class="settings-section">
-    <h4>Audio</h4>
-    {{ field (dict
-      "Name" "audio_sample_rate" "Type" "select" "Label" "Sample rate"
-      "Help" "PCM rate sent to the MiSTer."
-      "Value" (itoa .Bridge.Audio.SampleRate)
-      "Scope" "recast"
-      "Options" (options
-        (dict "Value" "48000" "Label" "48 kHz")
-        (dict "Value" "44100" "Label" "44.1 kHz")
-        (dict "Value" "22050" "Label" "22.05 kHz"))
-      "Error" (errOf .Errors "audio_sample_rate")) }}
-    {{ field (dict
-      "Name" "audio_channels" "Type" "select" "Label" "Channels"
-      "Value" (itoa .Bridge.Audio.Channels)
-      "Scope" "recast"
-      "Options" (options
-        (dict "Value" "2" "Label" "Stereo")
-        (dict "Value" "1" "Label" "Mono"))
-      "Error" (errOf .Errors "audio_channels")) }}
+    <h3>Flicker</h3>
+    <div class="settings-rows">
+      {{ field (dict
+        "Name" "video_interlace_filter" "Type" "keys" "Label" "Flicker filter"
+        "Help" "Softens thin horizontal lines, such as subtitles, that flicker on interlaced modes."
+        "Value" .Bridge.Video.EffectiveInterlaceFilter
+        "Scope" "recast"
+        "Options" (options
+          (dict "Value" "off" "Label" "Off")
+          (dict "Value" "light" "Label" "Light")
+          (dict "Value" "full" "Label" "Full"))
+        "Error" (errOf .Errors "video_interlace_filter")) }}
+      {{ field (dict
+        "Name" "video_interlace_field_order" "Type" "keys" "Label" "Field order"
+        "Help" "Switch this if the picture shimmers or combs. You can change it while watching."
+        "Value" .Bridge.Video.InterlaceFieldOrder
+        "Scope" "hot" "Words" "bff tff"
+        "Options" (options
+          (dict "Value" "bff" "Label" "Bottom first")
+          (dict "Value" "tff" "Label" "Top first"))
+        "Error" (errOf .Errors "video_interlace_field_order")) }}
+    </div>
   </div>
-
   <div class="settings-section">
-    <h4>On-screen display</h4>
-    {{ field (dict
-      "Name" "osd_enabled" "Type" "switch" "Label" "On-screen display"
-      "Help" "Draws a volume bar, channel banner and PLAY / FF / REW into the picture while casting."
-      "Value" (boolStr .Bridge.OSD.Enabled)
-      "Scope" "hot") }}
-    {{ field (dict
-      "Name" "osd_clock" "Type" "switch" "Label" "Clock"
-      "Help" "Shows the local time under the channel banner. In Docker, set TZ or it shows UTC."
-      "Value" (boolStr .Bridge.OSD.Clock)
-      "Scope" "hot") }}
-    {{ field (dict
-      "Name" "osd_clock_24h" "Type" "switch" "Label" "24-hour clock"
-      "Help" "21:41 instead of 9:41 PM."
-      "Value" (boolStr .Bridge.OSD.Clock24h)
-      "Scope" "hot") }}
+    <h3>Pause</h3>
+    <div class="settings-rows">
+      {{ field (dict
+        "Name" "video_pause_hold_minutes" "Type" "number" "Label" "Hold picture on pause"
+        "Help" "Keeps the paused frame on screen, then returns to the MiSTer so a still picture can’t mark the tube. 0 turns it off."
+        "Value" (itoa .Bridge.Video.PauseHoldMinutes)
+        "Scope" "hot" "Unit" "min" "Min" "0" "Max" "120" "Step" "1" "Words" "burn in"
+        "Error" (errOf .Errors "video_pause_hold_minutes")) }}
+    </div>
   </div>
-
-</div>
+  <div class="settings-section">
+    <h3>On-screen display</h3>
+    <div class="settings-rows">
+      {{ field (dict
+        "Name" "osd_enabled" "Type" "switch" "Label" "Show overlays"
+        "Help" "Volume bar, channel banner and PLAY / FF / REW, drawn into the picture."
+        "Value" (boolStr .Bridge.OSD.Enabled)
+        "Scope" "hot" "Words" "osd on-screen"
+        "Error" (errOf .Errors "osd_enabled")) }}
+      {{ field (dict
+        "Name" "osd_clock" "Type" "switch" "Label" "Clock"
+        "Help" "Local time under the channel banner. In Docker, set TZ or it shows UTC."
+        "Value" (boolStr .Bridge.OSD.Clock)
+        "Scope" "hot"
+        "Error" (errOf .Errors "osd_clock")) }}
+      {{ field (dict
+        "Name" "osd_clock_24h" "Type" "switch" "Label" "24-hour clock"
+        "Help" "21:41 instead of 9:41 PM."
+        "Value" (boolStr .Bridge.OSD.Clock24h)
+        "Scope" "hot"
+        "Error" (errOf .Errors "osd_clock_24h")) }}
+    </div>
+  </div>
+</section>
+<section class="settings-page" data-page="sound" aria-labelledby="page-sound" hidden>
+  {{ template "settings-page-head" (dict "ID" "sound" "Title" "Sound" "Desc" "The audio signal sent to the MiSTer. Volume, tone and equalizer are on the front panel.") }}
+  <div class="settings-section">
+    <h3>Signal</h3>
+    <div class="settings-rows">
+      {{ field (dict
+        "Name" "audio_sample_rate" "Type" "keys" "Label" "Sample rate"
+        "Value" (itoa .Bridge.Audio.SampleRate)
+        "Scope" "recast"
+        "Options" (options
+          (dict "Value" "48000" "Label" "48 kHz")
+          (dict "Value" "44100" "Label" "44.1 kHz")
+          (dict "Value" "22050" "Label" "22.05 kHz"))
+        "Error" (errOf .Errors "audio_sample_rate")) }}
+      {{ field (dict
+        "Name" "audio_channels" "Type" "keys" "Label" "Channels"
+        "Value" (itoa .Bridge.Audio.Channels)
+        "Scope" "recast"
+        "Options" (options
+          (dict "Value" "2" "Label" "Stereo")
+          (dict "Value" "1" "Label" "Mono"))
+        "Error" (errOf .Errors "audio_channels")) }}
+    </div>
+  </div>
+</section>
 {{- end -}}
