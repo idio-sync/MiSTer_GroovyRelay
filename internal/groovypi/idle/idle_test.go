@@ -217,25 +217,133 @@ func barStart(d []byte, w, y int) int {
 
 func TestFieldTestBarFollowsFieldParity(t *testing.T) {
 	d := make([]byte, 720*480*3)
-	for _, r := range []uint64{1, 2, 57, 58} {
+	for _, r := range []uint64{1, 2, 57, 58, 100, 101, 200, 201} {
 		DrawFieldTest(d, 720, 480, r)
-		even, odd := r&^1, r&^1+1
-		if odd > r {
-			odd -= 2
-		}
-		if got := barStart(d, 720, 200); got != barX(even) {
-			t.Errorf("refresh %d even line: bar at %d, want %d", r, got, barX(even))
-		}
-		if got := barStart(d, 720, 201); got != barX(odd) {
-			t.Errorf("refresh %d odd line: bar at %d, want %d", r, got, barX(odd))
+		for _, y := range []int{laneTop, laneTop + 1} {
+			want := barX(r)
+			if uint64(y&1) != r&1 {
+				want = barX(r - 1)
+			}
+			if got := barStart(d, 720, y); got != want {
+				t.Errorf("refresh %d line %d: bar at %d, want %d", r, y, got, want)
+			}
 		}
 	}
 	p := make([]byte, 720*240*3)
 	DrawFieldTest(p, 720, 240, 9)
-	for _, y := range []int{100, 101} {
+	for _, y := range []int{laneTop / 2, laneTop/2 + 1} {
 		if got := barStart(p, 720, y); got != barX(9) {
 			t.Errorf("240p line %d: bar at %d, want %d", y, got, barX(9))
 		}
+	}
+}
+
+func TestBarMovesOneStepEveryRefresh(t *testing.T) {
+	lo, hi := barRight, 0
+	for r := uint64(1); r < 1000; r++ {
+		x := barX(r)
+		lo, hi = min(lo, x), max(hi, x)
+		if d := abs(x - barX(r-1)); d != barStep {
+			t.Fatalf("refresh %d: moved %d", r, d)
+		}
+	}
+	if lo != barLeft || hi+barWidth != barRight {
+		t.Errorf("bar sweeps %d..%d", lo, hi+barWidth)
+	}
+}
+
+// markColours collects the colours used on one line of the parity marker.
+func markColours(d []byte, y int) map[bgr]bool {
+	seen := map[bgr]bool{}
+	for x := markLeft; x < markRight; x++ {
+		i := (y*720 + x) * 3
+		seen[bgr{d[i], d[i+1], d[i+2]}] = true
+	}
+	return seen
+}
+
+// onlyMark reports whether a line's colours all belong to one marker state.
+func onlyMark(seen map[bgr]bool, block, ink bgr) bool {
+	for c := range seen {
+		if c != block && c != ink {
+			return false
+		}
+	}
+	return seen[block]
+}
+
+func TestFieldTestMarkerFollowsParity(t *testing.T) {
+	d := make([]byte, 720*480*3)
+	for _, r := range []uint64{0, 1, 40, 41} {
+		DrawFieldTest(d, 720, 480, r)
+		inked := [2]int{}
+		for y := markTop; y < markEnd; y++ {
+			block, ink := markGreen, bgr{}
+			visible := uint64(y&1) == r&1
+			if !visible {
+				block, ink = markRed, full
+			}
+			seen := markColours(d, y)
+			if !onlyMark(seen, block, ink) {
+				t.Fatalf("refresh %d line %d (visible %v): colours %v", r, y, visible, seen)
+			}
+			if seen[ink] {
+				inked[y&1]++
+			}
+		}
+		// Each field on its own carries the lettering.
+		if inked[0] < 20 || inked[1] < 20 {
+			t.Errorf("refresh %d: lettering on %v lines", r, inked)
+		}
+	}
+	p := make([]byte, 720*240*3)
+	for _, r := range []uint64{0, 1} {
+		DrawFieldTest(p, 720, 240, r)
+		for y := markTop / 2; y < markEnd/2; y++ {
+			if seen := markColours(p, y); !onlyMark(seen, markGreen, bgr{}) {
+				t.Fatalf("240p refresh %d line %d: colours %v", r, y, seen)
+			}
+		}
+	}
+}
+
+// splitColumns counts columns of the slope region whose lit lines do not form
+// the expected number of two-line strokes: the teeth a person would see.
+func splitColumns(d []byte) int {
+	split := 0
+	for x := slopeLeft; x < slopeLeft+slopeLen; x++ {
+		runs, length, bad := 0, 0, false
+		for y := slopeTop - 4; y < 424; y++ {
+			if d[(y*720+x)*3] != 0 {
+				length++
+				continue
+			}
+			if length > 0 {
+				runs++
+				bad = bad || length != 2
+				length = 0
+			}
+		}
+		if bad || runs != slopeCount {
+			split++
+		}
+	}
+	return split
+}
+
+func TestFieldTestSlopeShowsSwappedLines(t *testing.T) {
+	const row = 720 * 3
+	d := make([]byte, 480*row)
+	DrawFieldTest(d, 720, 480, 0)
+	if n := splitColumns(d); n != 0 {
+		t.Fatalf("correct picture has %d broken columns", n)
+	}
+	swapped := make([]byte, len(d))
+	for y := range 480 {
+		copy(swapped[y*row:(y+1)*row], d[(y^1)*row:])
+	}
+	if n := splitColumns(swapped); n < slopeLen*2/5 {
+		t.Errorf("swapped lines break only %d of %d columns", n, slopeLen)
 	}
 }
 
@@ -290,8 +398,28 @@ func TestWritePNGs(t *testing.T) {
 		save("unsupported-"+suffix, s.w, s.h, func(d []byte) {
 			DrawUnsupported(d, s.w, s.h, "The sender asked for 640x576 interlaced at 50.00 Hz (pixel clock 12.500 MHz).")
 		})
-		save("fieldtest-"+suffix, s.w, s.h, func(d []byte) { DrawFieldTest(d, s.w, s.h, 41) })
+		save("fieldtest-"+suffix, s.w, s.h, func(d []byte) { DrawFieldTest(d, s.w, s.h, 40) })
 	}
+	// What each field of the 480i test looks like alone, when its parity is the
+	// one being shown: refresh 40 on the even lines, 41 on the odd.
+	for parity, name := range []string{"even", "odd"} {
+		save("fieldtest-480-"+name+"-lines.png", 720, 240, func(d []byte) {
+			full := make([]byte, 720*480*3)
+			DrawFieldTest(full, 720, 480, uint64(40+parity))
+			for y := range 240 {
+				copy(d[y*720*3:(y+1)*720*3], full[(2*y+parity)*720*3:])
+			}
+		})
+	}
+	// And with the parity inverted: the even lines of a frame drawn for an odd
+	// refresh.
+	save("fieldtest-480-inverted.png", 720, 240, func(d []byte) {
+		full := make([]byte, 720*480*3)
+		DrawFieldTest(full, 720, 480, 41)
+		for y := range 240 {
+			copy(d[y*720*3:(y+1)*720*3], full[2*y*720*3:])
+		}
+	})
 }
 
 func BenchmarkDraw(b *testing.B) {
