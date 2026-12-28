@@ -1,0 +1,12 @@
+[Unit]
+Description=Save logs to the boot partition, if asked to
+
+[Timer]
+# The README tells people when to pull the power, and counts on these times. By
+# default systemd may be up to a minute late.
+OnBootSec=2min
+OnUnitInactiveSec=5min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

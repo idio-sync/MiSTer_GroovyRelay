@@ -1,0 +1,12 @@
+[Match]
+Type=ether
+
+[Network]
+DHCP=ipv4
+
+[DHCPv4]
+# The machine ID, and so the default client ID, changes at every boot on a
+# read-only root. The MAC address does not, which keeps the Pi's IP address
+# steady.
+ClientIdentifier=mac
+UseHostname=no

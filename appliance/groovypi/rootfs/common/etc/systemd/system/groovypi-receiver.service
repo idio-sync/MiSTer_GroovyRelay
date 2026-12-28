@@ -1,0 +1,28 @@
+[Unit]
+Description=GroovyPi receiver
+# The udev rule in 71-groovypi.rules names the VGA666's display device. Wants=
+# rather than Requires=, so that if it never appears the receiver still starts,
+# after a timeout, and logs why it has no picture.
+Wants=dev-groovypi_display.device boot-firmware.mount
+After=dev-groovypi_display.device boot-firmware.mount
+# Deliberately not ordered after the network: the logo should appear with no
+# cable plugged in.
+StartLimitIntervalSec=0
+# groovypi-fieldtest.service takes over the screen in these cases.
+ConditionPathExists=!/boot/firmware/fieldtest
+ConditionPathExists=!/boot/firmware/fieldtest.txt
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/groovypi-receiver -config /boot/firmware/groovypi.toml
+Restart=always
+RestartSec=1
+
+# Ahead of everything else on the Pi. Not SCHED_FIFO/RR for the whole process:
+# the Go runtime has threads that can run for a long time, and at real-time
+# priority they could starve the kernel threads that deliver network packets.
+Nice=-20
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

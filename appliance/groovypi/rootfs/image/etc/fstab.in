@@ -1,0 +1,9 @@
+# The card is only ever written when a setting needs it (see groovypi-setup and
+# groovypi-savelogs), so pulling the power is safe.
+proc      /proc             proc   defaults                                      0 0
+@BOOT@    /boot/firmware    vfat   ro,nofail,umask=0022                          0 2
+@ROOT@    /                 ext4   ro,noatime                                    0 1
+tmpfs     /tmp              tmpfs  nosuid,nodev,mode=1777,size=64M               0 0
+tmpfs     /var/tmp          tmpfs  nosuid,nodev,mode=1777,size=16M               0 0
+tmpfs     /var/log          tmpfs  nosuid,nodev,noexec,mode=0755,size=32M        0 0
+tmpfs     /var/lib/systemd  tmpfs  nosuid,nodev,noexec,mode=0755,size=8M         0 0

@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: MiSTer_GroovyRelay <noreply@example.invalid>
+Date: Mon, 28 Dec 2026 12:43:11 -0500
+Subject: [PATCH] drm/vc4: dpi: Allow interlaced modes on BCM2711
+
+vc4_dpi_encoder_mode_valid() refuses every interlaced mode, so a Pi 4 with
+a VGA666 adapter cannot drive a 15 kHz CRT at 480i.
+
+Reading the driver, nothing in the DPI path calls for that refusal on
+BCM2711 (VC4_GEN_5):
+
+ - vc4_crtc_config_pv() already programs interlaced timing for whichever
+   encoder is attached. For anything but the VEC it sets
+   PV_VCONTROL_INTERLACE with an odd field delay of htotal / 2, and gives
+   the odd field one extra back porch line. Pixelvalve 0, which feeds
+   DPI, has pixels_per_clock_int = 1, so no horizontal value is halved.
+ - vc4_hvs_init_channel() sets SCALER_DISPBKGND_INTERLACE from the mode, so
+   the HVS fetches alternate lines of the framebuffer.
+ - The DPI block itself has no notion of fields. It inverts or disables
+   the hsync and vsync it receives, and passes them to the pins.
+
+For 720x480i (htotal 880, vtotal 525, vsync 488-494) the pixelvalve is
+given 240 active lines, 4 front porch, 3 sync, and 15 or 16 back porch
+lines, with the odd field's vsync delayed by 440 pixels.
+
+Keep refusing interlace on the other generations: nobody here can test
+them, and BCM2712 does not use this block for its DPI output.
+
+This patch is maintained for the GroovyPi receiver and has not been sent
+upstream. At the time of writing it had been checked by reading only, not
+run on hardware.
+---
+ drivers/gpu/drm/vc4/vc4_dpi.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/vc4/vc4_dpi.c b/drivers/gpu/drm/vc4/vc4_dpi.c
+index c486b8e..10a6e6d 100644
+--- a/drivers/gpu/drm/vc4/vc4_dpi.c
++++ b/drivers/gpu/drm/vc4/vc4_dpi.c
+@@ -255,7 +255,14 @@ static void vc4_dpi_encoder_enable(struct drm_encoder *encoder)
+ static enum drm_mode_status vc4_dpi_encoder_mode_valid(struct drm_encoder *encoder,
+ 						       const struct drm_display_mode *mode)
+ {
+-	if (mode->flags & DRM_MODE_FLAG_INTERLACE)
++	struct vc4_dev *vc4 = to_vc4_dev(encoder->dev);
++
++	/*
++	 * The DPI block only forwards the pixels and syncs it is given. On
++	 * BCM2711 the pixelvalve in front of it generates correct interlaced
++	 * timing, including the half-line vsync offset on the odd field.
++	 */
++	if ((mode->flags & DRM_MODE_FLAG_INTERLACE) && vc4->gen != VC4_GEN_5)
+ 		return MODE_NO_INTERLACE;
+ 
+ 	return MODE_OK;

@@ -1,0 +1,8 @@
+# The root filesystem is read-only, so no saved mixer state exists. Set the
+# headphone jack to full scale at every boot, after 90-alsa-restore.rules.
+#
+# Only for the Pi's own card: setting its mixer while it plays can stall sound
+# for 10 s, so plugging in a USB adapter must not do it. Matched by driver, not
+# by ATTRS{id}=="Headphones", because the kernel announces this device before it
+# has given the card its id.
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC[0-9]*", DRIVERS=="bcm2835-audio", RUN+="/usr/bin/amixer -q -c %n sset PCM 0dB unmute"

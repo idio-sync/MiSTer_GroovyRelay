@@ -1,8 +1,10 @@
 # Binaries
 /mister-groovy-relay
 /fake-mister
+/groovypi-receiver
 /cmd/*/mister-groovy-relay
 /cmd/*/fake-mister
+/cmd/*/groovypi-receiver
 *.exe
 
 # Test output

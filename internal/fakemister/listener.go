@@ -1,15 +1,13 @@
 package fakemister
 
 import (
-	"encoding/binary"
-	"fmt"
 	"log/slog"
-	"math"
 	"net"
 	"sync/atomic"
 	"time"
 
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovy"
+	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovyrecv"
 )
 
 // Enough room for a full 720x240x3 RAW field burst plus command traffic.
@@ -211,15 +209,6 @@ func (l *Listener) Run(events chan<- Command) {
 	}
 }
 
-// FieldEvent is emitted by RunWithFields after a BLIT_FIELD_VSYNC header and
-// its payload datagrams have been reassembled into a contiguous byte buffer.
-// Payload is compressed iff Header.Compressed — callers must LZ4-decompress
-// before pixel interpretation.
-type FieldEvent struct {
-	Header  BlitHeader
-	Payload []byte
-}
-
 // AudioEvent is emitted by RunWithFields after an AUDIO header and its PCM
 // datagrams have been reassembled. PCM is 16-bit signed LE, interleaved LRLR
 // for stereo, per INIT's sampleRate+channels.
@@ -237,11 +226,6 @@ const (
 	// size 0 (see RunWithFields); the next datagram resolves it.
 	modeZeroLZ4
 )
-
-// maxCommandLen is the longest Groovy command datagram (SWITCHRES). The core
-// length-checks every command, so a longer datagram in command mode — a
-// stray payload chunk after a desync — is ignored rather than parsed.
-const maxCommandLen = 26
 
 // RunWithFields is the full listener loop. After a BLIT_FIELD_VSYNC header
 // it reassembles the next N bytes (where N = fieldSizeFn() for RAW, or cSize
@@ -285,7 +269,7 @@ func (l *Listener) RunWithFields(
 		copy(data, buf[:n])
 		if mode == modeZeroLZ4 {
 			mode = modeCommand
-			if n > maxCommandLen {
+			if n > groovyrecv.MaxCommandLen {
 				// A full chunk completes the size-0 blit as LZ4 data; any
 				// other long datagram fails the lost-packet check and is
 				// dropped. Either way the payload is lost.
@@ -295,7 +279,7 @@ func (l *Listener) RunWithFields(
 		}
 		switch mode {
 		case modeCommand:
-			if n > maxCommandLen {
+			if n > groovyrecv.MaxCommandLen {
 				slog.Debug("fakemister ignoring oversized command datagram", "n", n)
 				continue
 			}
@@ -308,7 +292,7 @@ func (l *Listener) RunWithFields(
 			if !l.respond(cmd, src) {
 				// The core discards this command (reaped session, or a
 				// 6-byte INIT on the original core). A rejected BLIT/AUDIO
-				// header's payload chunks exceed maxCommandLen and are
+				// header's payload chunks exceed MaxCommandLen and are
 				// dropped by the oversized-datagram guard above, as on the
 				// real core.
 				continue
@@ -368,159 +352,4 @@ func (l *Listener) RunWithFields(
 			}
 		}
 	}
-}
-
-// InitPayload carries the five INIT bytes the receiver uses to set up the
-// session. NO width/height/interlace here — those come from SWITCHRES.
-type InitPayload struct {
-	LZ4Frames byte
-	SoundRate byte
-	SoundChan byte
-	RGBMode   byte
-}
-
-// SwitchresPayload carries the modeline the receiver uses to program video.
-// Groovy SWITCHRES keeps full-frame VActive/VTotal on the wire even for
-// interlaced modes; field payload size derives from Interlace separately.
-type SwitchresPayload struct {
-	PClock    float64
-	HActive   uint16
-	HTotal    uint16
-	VActive   uint16
-	VTotal    uint16
-	Interlace uint8
-}
-
-// AudioHeader is just the 3-byte header; PCM arrives as separate datagrams
-// and is collected by the payload-mode listener.
-type AudioHeader struct {
-	SoundSize uint16
-}
-
-// AudioPayload carries reassembled PCM bytes from AudioEvent after the
-// payload-mode listener has collected all soundSize bytes across datagrams.
-// Distinct from AudioHeader, which only carries the header's soundSize
-// metadata before payload collection. The recorder uses AudioPayload.PCM
-// for byte accounting.
-type AudioPayload struct {
-	PCM []byte
-}
-
-// BlitHeader carries the fields decoded from a BLIT_FIELD_VSYNC header
-// datagram. The RGB (or compressed) payload arrives in subsequent datagrams.
-type BlitHeader struct {
-	Frame          uint32
-	Field          uint8
-	VSync          uint16
-	Compressed     bool
-	Delta          bool
-	Duplicate      bool
-	CompressedSize uint32
-}
-
-// Command is the parsed form of a single command datagram. Exactly one of
-// Init/Switchres/Audio/Blit will be non-nil for command types that carry a
-// payload; CLOSE carries neither.
-//
-// ReceivedAt is stamped by Run/RunWithFields immediately after the UDP read
-// returns, before the command is enqueued onto the events channel. Callers
-// that care about true wire-arrival time (e.g. Recorder's per-field timing
-// assertion) should read it instead of calling time.Now() after dequeue —
-// downstream processing stalls would otherwise corrupt the measurement.
-// Zero when a Command is synthesized outside the listener path.
-type Command struct {
-	Type         byte
-	Init         *InitPayload
-	Switchres    *SwitchresPayload
-	Audio        *AudioHeader  // set by ParseCommand from a 3-byte AUDIO header
-	AudioPayload *AudioPayload // set downstream (AudioEvent) for reassembled PCM
-	Blit         *BlitHeader
-	Raw          []byte
-	ReceivedAt   time.Time
-}
-
-// ParseCommand decodes a single datagram into a typed Command. It handles all
-// seven Groovy command IDs (INIT, SWITCHRES, AUDIO-header, BLIT_FIELD_VSYNC,
-// CLOSE, GET_STATUS, GET_VERSION). Unknown command bytes return an error.
-// Payload datagrams that follow BLIT/AUDIO headers are NOT command datagrams
-// and must not reach this function — the listener routes them through the
-// reassembler instead.
-func ParseCommand(pkt []byte) (Command, error) {
-	if len(pkt) == 0 {
-		return Command{}, fmt.Errorf("empty packet")
-	}
-	c := Command{Type: pkt[0], Raw: pkt}
-	switch pkt[0] {
-	case groovy.CmdGetVersion, groovy.CmdGetStatus:
-		// 1-byte queries. Longer datagrams starting with these bytes are
-		// payload fragments that reached the stateless Run loop.
-		if len(pkt) != 1 {
-			return c, fmt.Errorf("query command %d must be 1 byte, got %d", pkt[0], len(pkt))
-		}
-	case groovy.CmdInit:
-		// INIT is 4 or 5 bytes (5th = rgbMode, optional — default RGB888).
-		if len(pkt) < 4 {
-			return c, fmt.Errorf("INIT packet too short: %d", len(pkt))
-		}
-		ip := &InitPayload{
-			LZ4Frames: pkt[1],
-			SoundRate: pkt[2],
-			SoundChan: pkt[3],
-			RGBMode:   groovy.RGBMode888,
-		}
-		if len(pkt) >= 5 {
-			ip.RGBMode = pkt[4]
-		}
-		c.Init = ip
-	case groovy.CmdSwitchres:
-		if len(pkt) < 26 {
-			return c, fmt.Errorf("SWITCHRES packet too short: %d", len(pkt))
-		}
-		c.Switchres = &SwitchresPayload{
-			PClock:    math.Float64frombits(binary.LittleEndian.Uint64(pkt[1:9])),
-			HActive:   binary.LittleEndian.Uint16(pkt[9:11]),
-			HTotal:    binary.LittleEndian.Uint16(pkt[15:17]),
-			VActive:   binary.LittleEndian.Uint16(pkt[17:19]),
-			VTotal:    binary.LittleEndian.Uint16(pkt[23:25]),
-			Interlace: pkt[25],
-		}
-	case groovy.CmdAudio:
-		if len(pkt) != groovy.AudioHeaderSize {
-			return c, fmt.Errorf("AUDIO header must be exactly %d bytes, got %d",
-				groovy.AudioHeaderSize, len(pkt))
-		}
-		c.Audio = &AudioHeader{
-			SoundSize: binary.LittleEndian.Uint16(pkt[1:3]),
-		}
-	case groovy.CmdBlitFieldVSync:
-		if len(pkt) < groovy.BlitHeaderRaw {
-			return c, fmt.Errorf("BLIT header too short")
-		}
-		bh := &BlitHeader{
-			Frame: binary.LittleEndian.Uint32(pkt[1:5]),
-			Field: pkt[5],
-			VSync: binary.LittleEndian.Uint16(pkt[6:8]),
-		}
-		switch len(pkt) {
-		case groovy.BlitHeaderRaw:
-			// raw, full field — no tail
-		case groovy.BlitHeaderRawDup:
-			bh.Duplicate = pkt[8] == groovy.BlitFlagDup
-		case groovy.BlitHeaderLZ4:
-			bh.Compressed = true
-			bh.CompressedSize = binary.LittleEndian.Uint32(pkt[8:12])
-		case groovy.BlitHeaderLZ4Delta:
-			bh.Compressed = true
-			bh.Delta = pkt[12] == groovy.BlitFlagDelta
-			bh.CompressedSize = binary.LittleEndian.Uint32(pkt[8:12])
-		default:
-			return c, fmt.Errorf("BLIT header length %d not in {8,9,12,13}", len(pkt))
-		}
-		c.Blit = bh
-	case groovy.CmdClose:
-		// nothing to parse
-	default:
-		return c, fmt.Errorf("unknown command type %d", pkt[0])
-	}
-	return c, nil
 }

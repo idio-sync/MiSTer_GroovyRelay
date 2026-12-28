@@ -1,0 +1,19 @@
+[Unit]
+Description=GroovyPi field-order test pattern
+# Shown instead of the receiver while a file named fieldtest is on the boot
+# partition. Windows hides file extensions, so accept fieldtest.txt too.
+ConditionPathExists=|/boot/firmware/fieldtest
+ConditionPathExists=|/boot/firmware/fieldtest.txt
+Wants=dev-groovypi_display.device boot-firmware.mount
+After=dev-groovypi_display.device boot-firmware.mount
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/groovypi-receiver -config /boot/firmware/groovypi.toml -pattern=480i
+Restart=always
+RestartSec=1
+Nice=-20
+
+[Install]
+WantedBy=multi-user.target

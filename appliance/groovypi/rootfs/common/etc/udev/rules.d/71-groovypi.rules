@@ -1,0 +1,3 @@
+# The Pi 4 has two DRM cards in an order that can change: vc4 (display) and v3d
+# (3D only). Give the display one a fixed name that systemd can wait for.
+ACTION!="remove", SUBSYSTEM=="drm", KERNEL=="card[0-9]", DRIVERS=="vc4-drm", SYMLINK+="groovypi_display", TAG+="systemd"

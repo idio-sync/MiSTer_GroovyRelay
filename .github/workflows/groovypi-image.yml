@@ -1,0 +1,56 @@
+# Builds the GroovyPi SD card image (appliance/groovypi).
+#
+# Manual only: it compiles a kernel, which takes a long time, and the result is
+# for the person who started it. Nothing is released or published. The files are
+# kept as workflow artifacts for a few days.
+name: GroovyPi image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc libc6-dev bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
+            kmod xz-utils dosfstools e2fsprogs fdisk
+      - name: Build the kernel
+        run: bash appliance/groovypi/build-kernel.sh
+      - name: Build the image
+        run: bash appliance/groovypi/build-image.sh
+      - name: Pack the development kit
+        working-directory: appliance/groovypi
+        run: |
+          mkdir -p out/dev/groovypi
+          cp -r boot rootfs patches versions.env lib.sh install-dev.sh README.md out/groovypi-kernel.tar.gz out/groovypi-receiver out/dev/groovypi/
+          tar -C out/dev -czf out/groovypi-dev.tar.gz groovypi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: groovypi-image
+          path: |
+            appliance/groovypi/out/groovypi.img.xz
+            appliance/groovypi/out/groovypi.img.xz.sha256
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: groovypi-dev
+          path: appliance/groovypi/out/groovypi-dev.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

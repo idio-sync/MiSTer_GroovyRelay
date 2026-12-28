@@ -1,0 +1,33 @@
+# GroovyPi settings.
+#
+# Open this file on any computer (on Windows, Notepad is fine), change a value,
+# save, eject the card, and put it back in the Pi. Changes apply at the next
+# power-on.
+#
+# Text after a # is a comment. Keep the quotation marks where you see them.
+# If a value is missing or makes no sense, the Pi uses the default shown here.
+
+# The Pi's name on your network. Letters, numbers and hyphens only.
+# With this name you can usually reach the Pi as groovypi.local
+hostname = "groovypi"
+
+# The network port the Pi listens on. Must match the port set in the relay.
+port = 32100
+
+# Set to true only if motion in 480i looks jagged or shimmers up and down.
+# A 480i picture is sent as two halves that take turns. This swaps which lines
+# each half is drawn on.
+swap_fields = false
+
+# Where sound comes out. "headphones" is the Pi's own headphone jack.
+# For a USB sound adapter, see the README.
+audio_device = "headphones"
+
+# Delays the sound by this many thousandths of a second. Raise it if you hear
+# things before you see them. 0 is no added delay.
+audio_delay_ms = 0
+
+# Remote login, only needed to collect logs or investigate a problem.
+# There is no password: you must also put your public key on this drive in a
+# file named authorized_keys. See the README.
+ssh = false
