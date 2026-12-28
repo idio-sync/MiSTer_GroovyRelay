@@ -7,6 +7,8 @@ name: GroovyPi image
 
 on:
   workflow_dispatch:
+  push: # temporary, to try the build before it is on main
+    branches: [groovypi-image-test]
 
 permissions:
   contents: read
