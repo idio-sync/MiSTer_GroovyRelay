@@ -7,107 +7,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-// Just enough DOM for the save path: attributes, classes, a tree, and
-// compound selectors such as `select.field-input[data-adapter="x"]`.
-class El {
-  constructor(tag, attrs = {}, children = []) {
-    this.tag = tag;
-    this.attrs = {};
-    this.children = [];
-    this.parentElement = null;
-    this.listeners = {};
-    this.value = '';
-    this.hidden = false;
-    this.disabled = false;
-    this.text = '';
-    const el = this;
-    this.dataset = new Proxy({}, {
-      get: (_, k) => el.attrs['data-' + String(k).replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())],
-      set: (_, k, v) => { el.attrs['data-' + String(k).replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())] = String(v); return true; },
-    });
-    this.classList = {
-      list: () => (el.attrs.class || '').split(' ').filter(Boolean),
-      contains: (c) => this.classList.list().includes(c),
-      toggle: (c, on = !this.classList.contains(c)) => {
-        el.attrs.class = this.classList.list().filter((x) => x !== c).concat(on ? [c] : []).join(' ');
-      },
-      add: (c) => this.classList.toggle(c, true),
-      remove: (c) => this.classList.toggle(c, false),
-    };
-    for (const [k, v] of Object.entries(attrs)) this.setAttribute(k, v);
-    this.append(...children);
-  }
-
-  get tagName() { return this.tag.toUpperCase(); }
-  get name() { return this.attrs.name || ''; }
-  get className() { return this.attrs.class || ''; }
-  set className(v) { this.attrs.class = v; }
-  get textContent() { return this.text + this.children.map((c) => c.textContent).join(''); }
-  set textContent(v) { this.children = []; this.text = v == null ? '' : String(v); }
-  get childNodes() { return this.children; }
-  get offsetWidth() { return 0; }
-  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'value') this.value = String(v); }
-  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
-  removeAttribute(k) { delete this.attrs[k]; }
-  hasAttribute(k) { return k in this.attrs; }
-  append(...kids) {
-    for (const k of kids) {
-      const n = typeof k === 'string' ? Object.assign(new El('#text'), { text: k }) : k;
-      n.parentElement = this;
-      this.children.push(n);
-    }
-  }
-  appendChild(k) { this.append(k); return k; }
-  replaceChildren(...kids) { this.children = []; this.text = ''; this.append(...kids); }
-  insertAdjacentElement(where, k) {
-    const sibs = this.parentElement.children;
-    k.parentElement = this.parentElement;
-    sibs.splice(sibs.indexOf(this) + (where === 'afterend' ? 1 : 0), 0, k);
-  }
-  remove() {
-    if (!this.parentElement) return;
-    this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
-    this.parentElement = null;
-  }
-  contains(n) { for (let c = n; c; c = c.parentElement) if (c === this) return true; return false; }
-  matches(sel) {
-    return sel.split(',').some((one) => {
-      const s = one.trim().replace(/^:scope\s*>\s*/, '');
-      const tag = (s.match(/^[a-z#]+/i) || [])[0];
-      if (tag && tag !== this.tag) return false;
-      if ((s.replace(/\[[^\]]*\]/g, '').match(/\.[\w-]+/g) || []).some((c) => !this.classList.contains(c.slice(1)))) return false;
-      if ((s.match(/#[\w-]+/g) || []).some((c) => !tag && this.attrs.id !== c.slice(1))) return false;
-      return (s.match(/\[[^\]]+\]/g) || []).every((a) => {
-        const m = a.match(/^\[([\w-]+)(?:="([^"]*)")?\]$/);
-        return m && this.hasAttribute(m[1]) && (m[2] === undefined || this.attrs[m[1]] === m[2]);
-      });
-    });
-  }
-  closest(sel) { for (let c = this; c; c = c.parentElement) if (c.matches(sel)) return c; return null; }
-  querySelectorAll(sel) {
-    const out = [];
-    const walk = (n) => n.children.forEach((c) => { if (c.matches(sel)) out.push(c); walk(c); });
-    walk(this);
-    return out;
-  }
-  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
-  focus() { this.focused = true; }
-}
-
-const h = (tag, attrs, ...kids) => new El(tag, attrs, kids);
+const { El, h } = require('./fake-dom.js');
 
 function row(label, control) {
-  return h('div', { class: 'field-row' }, h('label', {}, h('span', {}, label)), control);
+  return h('div', { class: 'field-row', 'data-key': control.dataset.field || control.getAttribute('name') },
+    h('label', { class: 'field-label' }, label), h('div', { class: 'field-ctl' }, control, h('div', { class: 'field-msg' })));
 }
 
 function harness(rows, reply = () => ({ ok: true, scope: 'hot' })) {
   const restart = h('div', { id: 'settings-restart' });
   const list = h('span', { id: 'settings-restart-list' });
   const panel = h('div', { class: 'settings-panel', 'data-boot': '1' }, restart, list,
-    h('div', { id: 'settings-notice' }), ...rows);
+    h('div', { id: 'settings-notice' }), h('section', { 'data-page': 'mister' }, ...rows));
+  const lamp = h('span', { 'data-setup-lamp': '' });
+  lamp.hidden = true;
   restart.hidden = true;
-  const body = h('body', {}, panel);
+  const body = h('body', {}, lamp, panel);
   const docListeners = [];
   const document = {
     body,
@@ -142,14 +57,15 @@ function harness(rows, reply = () => ({ ok: true, scope: 'hot' })) {
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'static', 'settings-drawer.js'), 'utf8'), context);
 
-  async function fire(type, target) {
-    const ev = { type, target, key: '', preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} };
+  async function fire(type, target, key = '') {
+    const ev = { type, target, key, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {} };
     for (let n = target; n; n = n.parentElement) for (const fn of n.listeners[type] || []) await fn(ev);
     for (const [t, fn] of docListeners) if (t === type) await fn(ev);
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    return ev;
   }
   return {
-    panel, restart, list, posts, fire,
+    settings: win.Chassis.settings, lamp, panel, restart, list, posts, fire,
     transport: (data) => (subs.transport || []).forEach((fn) => fn({ data: JSON.stringify(data) })),
     button: (text) => panel.querySelectorAll('button').find((b) => b.textContent === text),
   };
@@ -258,4 +174,100 @@ test('a rejected value is not remembered as saved', async () => {
   el.value = '10.0.0.1';
   await t.fire('blur', el);
   assert.equal(el.closest('.field-row').classList.contains('has-err'), false, 'the saved value needs no error');
+});
+
+test('a refused value says how to fix it, what is still in use, and can be undone', async () => {
+  const port = h('input', { class: 'field-input', type: 'number', name: 'mister_port', 'data-field': 'mister_port', min: '1', max: '65535', value: '32100' });
+  const t = harness([row('Port', port)], () => ({ ok: false, errors: { mister_port: 'must be 1..65535' } }));
+  port.value = '99999';
+  await t.fire('blur', port);
+  assert.match(t.panel.querySelector('.field-err').textContent, /Enter a number from 1 to 65535\. Still using 32100\./);
+  assert.equal(t.settings.problems()[0], port);
+  await t.fire('click', t.button('Undo'));
+  assert.equal(port.value, '32100');
+  assert.equal(t.settings.problems().length, 0);
+  assert.equal(t.panel.querySelector('.field-err'), null);
+});
+
+test('Escape in a field puts the saved value back instead of closing setup', async () => {
+  const el = host('10.0.0.1');
+  const t = harness([row('Host', el)]);
+  el.value = '10.0.0.9';
+  const ev = await t.fire('keydown', el, 'Escape');
+  assert.equal(el.value, '10.0.0.1');
+  assert.equal(ev.defaultPrevented, true);
+  assert.equal((await t.fire('keydown', el, 'Escape')).defaultPrevented, false, 'nothing to undo: let it close');
+});
+
+test('leaving the page answers an open question with Keep playing', async () => {
+  const el = aspect();
+  const t = harness([row('Aspect', el)]);
+  t.transport({ state: 'playing', source: 'plex' });
+  el.value = 'zoom';
+  await t.fire('change', el);
+  t.settings.leave();
+  assert.equal(el.value, 'auto');
+  assert.equal(t.button('Save and stop'), undefined);
+});
+
+test('a waiting restart is named on its field, in the bar and on the Setup key', async () => {
+  const el = host('10.0.0.1', '10.0.0.1');
+  const t = harness([row('Host', el)]);
+  assert.equal(t.lamp.hidden, true);
+  el.value = '10.0.0.2';
+  await t.fire('blur', el);
+  assert.match(el.closest('.field-row').textContent, /Waiting for a restart; still using 10\.0\.0\.1\./);
+  assert.equal(t.list.querySelector('a').getAttribute('href'), '#setup/mister/mister_host');
+  assert.equal(t.lamp.hidden, false);
+});
+
+test('a setting that only matters for another choice hides with it', async () => {
+  const codec = h('select', { name: 'video_codec', 'data-field': 'video_codec' });
+  codec.value = 'auto';
+  const near = h('select', { name: 'video_nlc_near', 'data-field': 'video_nlc_near' });
+  const nearRow = row('NLC quality', near);
+  nearRow.setAttribute('data-when', 'video_codec=nlc');
+  const t = harness([row('Compression', codec), nearRow]);
+  assert.equal(nearRow.hidden, true);
+  codec.value = 'nlc';
+  await t.fire('change', codec);
+  assert.equal(nearRow.hidden, false);
+});
+
+test('an empty password field never overwrites the stored password', async () => {
+  const pw = h('input', { class: 'field-input', type: 'password', name: 'mister_ssh_password', 'data-field': 'mister_ssh_password', value: '' });
+  const t = harness([row('SSH password', pw)]);
+  await t.fire('blur', pw);
+  assert.equal(t.posts.length, 0);
+  pw.value = 'secret';
+  await t.fire('blur', pw);
+  assert.equal(t.posts.length, 1);
+  assert.equal(pw.value, '', 'the password does not stay on screen');
+  await t.fire('blur', pw);
+  assert.equal(t.posts.length, 1);
+});
+
+test('browsing a folder says what is wrong in words', async () => {
+  const power = h('button', { class: 'switch', name: 'enabled', 'data-adapter': 'localfiles' });
+  const open = h('button', { 'data-localfiles-open-browser': '' }, 'Open');
+  const err = h('div', { 'data-localfiles-browse-err': '' });
+  const lib = h('select', { 'data-localfiles-browse-lib': '' });
+  lib.value = 'Clips';
+  const t = harness([h('div', { 'data-adapter-section': 'localfiles' }, power, open, lib, err)],
+    (url) => (url.endsWith('/browse') ? { ok: false, error: 'not found' } : { ok: true, libraries: [] }));
+  await t.fire('click', open);
+  assert.equal(err.textContent, 'Turn on Local files first.');
+  power.classList.add('on');
+  await t.fire('click', open);
+  assert.equal(err.textContent, 'The bridge can’t read that folder.');
+});
+
+test('a source that needs a missing address asks for it, with nothing to undo', async () => {
+  const power = h('button', { class: 'switch', name: 'enabled', 'data-adapter': 'jellyfin' });
+  const url = h('input', { class: 'field-input', name: 'server_url', 'data-adapter': 'jellyfin', value: '' });
+  const t = harness([row('Jellyfin', power), row('Server address', url)],
+    () => ({ ok: false, errors: { server_url: 'server_url is required' } }));
+  await t.fire('click', power);
+  const err = url.closest('.field-row').querySelector('.field-err');
+  assert.equal(err.textContent, 'This can’t be empty.');
 });

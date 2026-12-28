@@ -76,7 +76,7 @@ func TestSettingsAV_RendersOSDSwitches(t *testing.T) {
 		t.Fatalf("ExecuteTemplate(settings-av): %v", err)
 	}
 	html := buf.String()
-	if !strings.Contains(html, "<h4>On-screen display</h4>") {
+	if !strings.Contains(html, "<h3>On-screen display</h3>") {
 		t.Errorf("settings-av has no On-screen display section:\n%s", html)
 	}
 	for name, on := range map[string]bool{"osd_enabled": true, "osd_clock": false, "osd_clock_24h": true} {

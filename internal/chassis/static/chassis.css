@@ -73,6 +73,9 @@
 
 /* Tokens */
 :root {
+  scrollbar-color: #3a3a40 #0a0a0b;
+  /* Setup pages differ in length; the scrollbar must not shift them. */
+  scrollbar-gutter: stable;
   --vfd: oklch(0.92 0.20 175);
   --vfd-bright: oklch(0.96 0.18 175);
   --vfd-glow: oklch(0.85 0.22 175 / 0.75);
@@ -116,8 +119,6 @@
   /* One label column for every strip, so module contents share a left edge. */
   --strip-col: 96px;
   --strip-gap: 14px;
-  /* RECAST / REBOOT tags: one fixed column at the end of a settings row. */
-  --tag-col: 62px;
 }
 
 /* Reset and base */
@@ -230,7 +231,9 @@ body.receiver .receiver {
     0 24px 60px -20px rgba(0, 0, 0, 0.8);
   container-type: inline-size;
   container-name: chassis;
-  overflow-x: hidden;
+  /* clip, not hidden: hidden makes this a scroll container and the setup
+     menu would no longer stick. */
+  overflow-x: clip;
 }
 
 body.receiver .receiver::before {
@@ -2948,12 +2951,6 @@ body.receiver .gear-btn:active {
   transform: translateY(1px);
 }
 
-body.receiver.settings-open .gear-btn {
-  background: linear-gradient(180deg, #5a5a60 0%, #3a3a3e 100%);
-  color: var(--vfd);
-  text-shadow: 0 0 4px var(--vfd-glow-soft);
-}
-
 /* Tablet: keys, seek bar and clock no longer fit on one line; the clock
    lost its total. The seek bar takes a full-width row of its own. */
 @container chassis (min-width: 601px) and (max-width: 700px) {
@@ -4527,227 +4524,6 @@ body.receiver[data-event-filter="err"] .event-row:not(.err) {
   }
 }
 
-/* ---- 13. Settings drawer ---- */
-body.receiver .settings-panel {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  gap: 0;
-  overflow: hidden;
-  max-height: 0;
-  margin-top: -14px;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition:
-    max-height 460ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-top 460ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 240ms ease-out,
-    visibility 0s linear 460ms;
-}
-
-body.receiver .settings-panel.open,
-body.receiver.settings-open .settings-panel {
-  max-height: min(1600px, calc(100dvh - 48px));
-  margin-top: 0;
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transition:
-    max-height 460ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-top 460ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 240ms ease-out;
-}
-
-body.receiver .settings-panel > .settings-tabs,
-body.receiver .settings-panel > .settings-legend,
-body.receiver .settings-panel > .settings-body,
-body.receiver .settings-panel > .settings-pane {
-  transform: translateY(-8px);
-  transition: transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-body.receiver .settings-panel.open > .settings-tabs,
-body.receiver .settings-panel.open > .settings-legend,
-body.receiver .settings-panel.open > .settings-body,
-body.receiver .settings-panel.open > .settings-pane,
-body.receiver.settings-open .settings-panel > .settings-tabs,
-body.receiver.settings-open .settings-panel > .settings-legend,
-body.receiver.settings-open .settings-panel > .settings-body,
-body.receiver.settings-open .settings-panel > .settings-pane {
-  transform: translateY(0);
-}
-
-body.receiver .settings-tabs {
-  display: flex;
-  gap: 0;
-  background: oklch(0.16 0.008 286);
-  border: 1px solid #0a0a0b;
-  border-radius: 2px 2px 0 0;
-  padding: 0;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-}
-
-body.receiver .settings-tab {
-  flex: 0 0 auto;
-  background: transparent;
-  border: 0;
-  border-right: 1px solid #0a0a0b;
-  padding: 11px 22px;
-  font: 600 10px 'Inter', sans-serif;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  color: #a4a4ac;
-  cursor: pointer;
-  position: relative;
-}
-
-body.receiver .settings-tab:hover {
-  color: #dcdce2;
-}
-
-/* role="tablist" wrapper: carries the tabs so Close sits outside it. */
-body.receiver .settings-tablist {
-  display: flex;
-  flex: 0 0 auto;
-}
-
-body.receiver .settings-tab.active {
-  color: var(--vfd);
-  text-shadow: 0 0 4px var(--vfd-glow-soft);
-  background: linear-gradient(180deg, #2a2a2e 0%, #1a1a1c 100%);
-  box-shadow: inset 0 -2px 0 var(--vfd);
-}
-
-body.receiver .settings-body,
-body.receiver .settings-panel > .settings-pane.active {
-  background: linear-gradient(180deg, oklch(0.19 0.008 286) 0%, oklch(0.16 0.008 286) 100%);
-  border: 1px solid #0a0a0b;
-  border-radius: 2px;
-  padding: 18px 22px 22px;
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.4);
-  min-height: 120px;
-}
-
-body.receiver .settings-body {
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-body.receiver .settings-tabs + .settings-body,
-body.receiver .settings-tabs + .settings-pane.active {
-  border-top: 0;
-  border-radius: 0 0 2px 2px;
-}
-
-body.receiver .settings-pane {
-  display: none;
-}
-
-body.receiver .settings-pane.active {
-  display: grid;
-  gap: 14px;
-  grid-template-columns: 1fr 1fr;
-}
-
-body.receiver .settings-pane.single-col.active {
-  grid-template-columns: 1fr;
-}
-
-body.receiver .settings-row {
-  display: grid;
-  grid-template-columns: minmax(120px, 160px) minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-  padding: 7px 0;
-  border-bottom: 1px solid oklch(0.10 0.008 286);
-}
-
-body.receiver .settings-row:last-child {
-  border-bottom: 0;
-}
-
-body.receiver .settings-row label {
-  font: 500 11px 'Inter', sans-serif;
-  color: #b0b0b8;
-  letter-spacing: 0.02em;
-}
-
-body.receiver .settings-field {
-  min-width: 80px;
-  background: linear-gradient(180deg, #0a0a0b 0%, #050506 100%);
-  border: 1px solid oklch(0.22 0.012 286);
-  border-radius: 2px;
-  padding: 6px 10px;
-  color: var(--vfd-dim);
-  font: 400 12px 'DSEG14-Classic', monospace;
-  letter-spacing: 0.04em;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
-}
-
-body.receiver .settings-field.has-value {
-  color: var(--vfd);
-  text-shadow: 0 0 3px var(--vfd-glow-soft);
-}
-
-body.receiver .settings-field.num {
-  text-align: right;
-  font-family: 'DSEG7-Classic', monospace;
-  font-weight: 700;
-  font-size: 13px;
-}
-
-body.receiver .settings-placeholder {
-  display: flex;
-  align-items: center;
-  min-height: 74px;
-  padding: 14px 16px;
-  background: oklch(0.155 0.008 286);
-  border: 1px solid #0a0a0b;
-  border-radius: 3px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
-  color: #8a8a92;
-  font: 600 10px 'Inter', sans-serif;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
-@container chassis (max-width: 900px) {
-  body.receiver .settings-tabs {
-    overflow-x: auto;
-    flex-wrap: nowrap;
-  }
-
-  body.receiver .settings-tabs::-webkit-scrollbar {
-    height: 4px;
-  }
-}
-
-@container chassis (max-width: 600px) {
-  body.receiver .settings-body,
-  body.receiver .settings-panel > .settings-pane.active {
-    padding: 14px;
-  }
-
-  body.receiver .settings-pane.active {
-    grid-template-columns: 1fr;
-  }
-
-  body.receiver .settings-row {
-    grid-template-columns: 1fr;
-    gap: 6px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  body.receiver .settings-panel,
-  body.receiver .settings-panel > .settings-tabs,
-  body.receiver .settings-panel > .settings-body,
-  body.receiver .settings-panel > .settings-pane {
-    transition: none;
-  }
-}
-
 /* ---- 14. Idle / live state overrides ---- */
 body.receiver.idle .history-row.last-cast {
   background: transparent;
@@ -5132,7 +4908,7 @@ body.receiver .source-cluster .lamp.issue .state {
 
 /* ---- Catalog drawer (3B) ---- */
 
-/* Collapse via max-height/visibility, mirroring .settings-panel. The
+/* Collapse via max-height/visibility. The
    grid-template-rows:0fr trick does NOT reach 0 in this auto-height
    container — it floors at the browser's min-content size, leaving the
    provider-tabs row peeking under the presets. */
@@ -6015,119 +5791,6 @@ body.receiver .filter-miss:not(.tuned) {
   transition: opacity 180ms ease-out;
 }
 
-/* ===== Settings drawer interior — ported from v24 mockup ===== */
-
-body.receiver .field-row {
-  display: grid;
-  grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) var(--tag-col);
-  gap: 8px 14px;
-  align-items: start;
-  padding: 10px 0;
-  border-bottom: 1px solid oklch(0.18 0.012 286);
-}
-/* Inputs size to what they hold instead of stretching across a full-width
-   section: a five-digit port no longer sits in a 400px well. Paths and
-   URLs keep more room; numbers stay compact (InputWidth can narrow them
-   further inline). */
-body.receiver .settings-panel .field-row > .field-input,
-body.receiver .settings-panel .field-row > select.field-input {
-  max-width: 420px;
-}
-body.receiver .settings-panel .field-row > .field-input.path {
-  max-width: 640px;
-}
-body.receiver .settings-panel .field-row > .field-input.num {
-  max-width: 9.5rem;
-}
-/* Number + unit rows (20 GB, 256 MB, 720 px): the input column hugs the
-   input so the unit reads beside its number, not across the section.
-   Declared before the .hls-grid rules, which keep their own fixed grid. */
-body.receiver .field-row:has(> .row-end) {
-  grid-template-columns: minmax(150px, 210px) auto minmax(0, 1fr) var(--tag-col);
-}
-body.receiver .field-row:has(> .row-end) > .field-input.num {
-  width: 9.5rem;
-}
-body.receiver .field-row:has(> .row-end) > .row-end {
-  justify-content: flex-start;
-  align-self: start;
-  min-height: 31px;
-}
-body.receiver .field-row .help code,
-body.receiver .settings-section .section-intro code {
-  font-size: 0.95em;
-  color: #b8b8c0;
-  overflow-wrap: anywhere;
-}
-body.receiver .field-row:last-child { border-bottom: 0; }
-body.receiver .field-row label {
-  font: 500 12px/1.35 'Inter', sans-serif;
-  color: #c4c4ca;
-  letter-spacing: 0.01em;
-}
-body.receiver .field-row .help {
-  font: 400 11px/1.4 'Inter', sans-serif;
-  color: #8e8e96;
-  margin-top: 3px;
-  display: block;
-  letter-spacing: 0;
-}
-
-/* Settings value field — the one place the operator reads back exactly
-   what they typed. Plain Inter (see --value-text note in :root); the
-   faceplate character lives in the recessed well and the cyan caret. */
-body.receiver .settings-panel .field-input {
-  width: 100%;
-  min-height: 30px;
-  background: linear-gradient(180deg, #0a0a0b 0%, #050506 100%);
-  border: 1px solid oklch(0.26 0.012 286);
-  color: var(--value-text);
-  caret-color: var(--vfd);
-  padding: 6px 9px;
-  font: 500 13px/1.3 'Inter', sans-serif;
-  font-variant-numeric: tabular-nums slashed-zero;
-  font-feature-settings: 'ss02' 1, 'tnum' 1, 'zero' 1;
-  letter-spacing: 0;
-  text-transform: none;
-  border-radius: 2px;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
-}
-body.receiver .settings-panel .field-input::placeholder {
-  color: var(--value-placeholder);
-  font-style: italic;
-  font-weight: 400;
-  opacity: 1;
-}
-body.receiver .settings-panel .field-input.has-value {
-  color: var(--value-text);
-}
-body.receiver .settings-panel .field-input.num {
-  text-align: right;
-}
-body.receiver .settings-panel .field-input.path {
-  font-size: 12px;
-}
-body.receiver .settings-panel .field-input::selection {
-  background: oklch(0.45 0.10 175 / 0.55);
-  color: #fff;
-}
-body.receiver .settings-panel select.field-input {
-  cursor: pointer;
-}
-body.receiver .settings-panel select.field-input option {
-  background: #0d0d0f;
-  color: var(--value-text);
-}
-body.receiver .settings-panel .field-input:focus {
-  outline: none;
-  border-color: oklch(0.32 0.06 175);
-}
-body.receiver .settings-panel .field-input:focus-visible,
-body.receiver .settings-panel .cookies-paste:focus-visible {
-  outline: 2px solid var(--vfd);
-  outline-offset: 1px;
-}
-
 body.receiver .switch {
   width: 44px; height: 22px;
   position: relative;
@@ -6176,785 +5839,10 @@ body.receiver .action-btn:hover {
   background: linear-gradient(180deg, #35353c 0%, #20202a 100%);
   color: #d4d4d8;
 }
-body.receiver .action-btn.primary {
-  background: linear-gradient(180deg, oklch(0.30 0.06 175) 0%, oklch(0.18 0.05 175) 100%);
-  color: var(--vfd);
-  border-color: oklch(0.32 0.06 175);
-  text-shadow: 0 0 3px var(--vfd-glow-soft);
-}
-body.receiver .action-btn.ghost {
-  background: transparent;
-  border-color: oklch(0.22 0.012 286);
-  color: var(--vfd-caption);
-}
-body.receiver .action-btn.ghost:hover {
-  border-color: oklch(0.28 0.06 175);
-  color: var(--vfd);
-}
 body.receiver .action-btn[disabled] {
   opacity: 0.5;
   cursor: not-allowed;
 }
-
-body.receiver .action-result {
-  display: none;
-  margin-top: 6px;
-  padding: 4px 8px;
-  /* Results carry free text (errors, hostnames): Inter, not a segment face. */
-  font: 500 12px/1.4 'Inter', sans-serif;
-  font-variant-numeric: tabular-nums;
-  color: oklch(0.78 0.10 175);
-  border: 1px solid oklch(0.22 0.012 286);
-  border-radius: 2px;
-  letter-spacing: 0;
-}
-body.receiver .action-result.shown { display: block; }
-body.receiver .action-result.ok { color: oklch(0.78 0.12 150); border-color: oklch(0.32 0.10 150); }
-body.receiver .action-result.err { color: oklch(0.78 0.16 25); border-color: oklch(0.40 0.16 25); }
-
-body.receiver .scope {
-  display: inline-block;
-  min-width: 58px;
-  padding: 1px 4px;
-  text-align: center;
-  font: 700 10px 'Inter', sans-serif;
-  letter-spacing: 0.06em;
-  border-radius: 2px;
-  border: 1px solid;
-  vertical-align: middle;
-  align-self: start;
-  margin-top: 5px;
-}
-body.receiver .scope.hot    { background: oklch(0.20 0.06 175); border-color: oklch(0.32 0.06 175); color: var(--vfd); }
-body.receiver .scope.next   { background: oklch(0.20 0.06 125); border-color: oklch(0.30 0.06 125); color: oklch(0.82 0.16 125); }
-body.receiver .scope.recast { background: oklch(0.20 0.06 75);  border-color: oklch(0.30 0.06 75);  color: oklch(0.82 0.18 75); }
-/* Same amber, filled: also "not applied yet", but it takes a restart. */
-body.receiver .scope.reboot { background: oklch(0.78 0.16 75); border-color: oklch(0.78 0.16 75); color: #1c1204; }
-
-body.receiver .field-row .row-end {
-  display: flex; gap: 6px; align-items: center; justify-content: flex-end;
-}
-
-body.receiver .field-row.has-err .field-input {
-  border-color: oklch(0.40 0.16 25);
-}
-body.receiver .field-row .field-err {
-  grid-column: 2 / 3;
-  margin-top: 4px;
-  padding: 4px 8px;
-  background: oklch(0.18 0.06 25 / 0.4);
-  color: oklch(0.82 0.16 25);
-  border: 1px solid oklch(0.32 0.10 25);
-  border-radius: 2px;
-  font: 500 10px 'Inter', sans-serif;
-  letter-spacing: 0.02em;
-}
-/* Asked in place before a save that would end what is playing. */
-body.receiver .field-row .field-ask {
-  grid-column: 2 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-  font-size: 12px;
-}
-body.receiver .field-row .field-ask p { margin: 0; flex: 1 1 100%; }
-body.receiver .field-row .field-err::before {
-  content: '⚠ ';
-}
-
-/* Status stack — sticky at the top of the scrolling drawer body so a
-   restart reminder or save error stays in view while the operator keeps
-   editing further down. top matches .settings-body's top padding. */
-body.receiver .settings-status-stack {
-  position: sticky;
-  top: -18px;
-  z-index: 3;
-}
-
-/* Drawer-local notice slot (Task 4A) */
-body.receiver .settings-notice {
-  margin: 0 0 12px;
-  padding: 8px 12px;
-  font: 500 12px/1.45 'Inter', sans-serif;
-  letter-spacing: 0.01em;
-  border: 1px solid oklch(0.26 0.012 286);
-  border-radius: 2px;
-  background: linear-gradient(180deg, #0c0c0d 0%, #070708 100%);
-  color: #c4c4ca;
-  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45);
-}
-body.receiver .settings-notice[hidden] { display: none; }
-body.receiver .settings-notice.ok  { color: oklch(0.80 0.12 150); border-color: oklch(0.36 0.10 150); }
-body.receiver .settings-notice.err { color: oklch(0.84 0.14 25); border-color: oklch(0.44 0.15 25); }
-
-/* Startup warning inside a settings section (System pane: CPU pinning). */
-body.receiver .settings-warn {
-  margin: 0 0 10px;
-  padding: 8px 12px;
-  font: 500 12px/1.45 'Inter', sans-serif;
-  border: 1px solid oklch(0.44 0.15 25);
-  border-radius: 2px;
-  color: oklch(0.84 0.14 25);
-}
-
-/* Restart-pending bar — persists (per bridge boot) until the bridge
-   restarts, listing every saved REBOOT-scope change. Lit like a faceplate
-   tally lamp so it reads as machine state, not a transient toast. */
-body.receiver .settings-restart {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 0 0 12px;
-  padding: 10px 14px;
-  border: 1px solid oklch(0.46 0.10 75);
-  border-radius: 2px;
-  background: linear-gradient(180deg, oklch(0.22 0.04 75) 0%, oklch(0.17 0.03 75) 100%);
-  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45);
-}
-body.receiver .settings-restart[hidden] { display: none; }
-body.receiver .settings-restart .restart-lamp {
-  flex: 0 0 auto;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--lock-amber);
-  box-shadow: 0 0 6px var(--lock-amber-glow);
-}
-body.receiver .settings-restart .restart-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
-  font: 400 12px/1.45 'Inter', sans-serif;
-  color: #e6d9d7;
-}
-body.receiver .settings-restart .restart-text strong {
-  font-weight: 700;
-  color: #f2ede4;
-}
-body.receiver .settings-restart #settings-restart-list {
-  font-weight: 600;
-  color: var(--value-text);
-}
-body.receiver .settings-restart .restart-how {
-  display: block;
-  font-size: 11px;
-  color: #c2bbb0;
-}
-body.receiver .settings-restart .restart-dismiss {
-  flex: 0 0 auto;
-}
-
-/* Per-row save confirmation: the control's rim lights green and a small
-   "Saved" tag fades through in the row's lower-right corner. Autosave-on-
-   blur used to give HOT and RECAST fields no feedback at all. */
-body.receiver .settings-panel .field-row,
-body.receiver .settings-panel .source-head,
-body.receiver .settings-panel .provider-row {
-  position: relative;
-}
-body.receiver .settings-panel .save-tick {
-  position: absolute;
-  right: 0;
-  bottom: 1px;
-  font: 600 11px/1 'Inter', sans-serif;
-  color: var(--lamp-green);
-  opacity: 0;
-  pointer-events: none;
-}
-body.receiver .settings-panel .source-head > .save-tick {
-  right: 16px;
-}
-body.receiver .settings-panel .save-tick::before {
-  content: '\2713\00a0';
-}
-body.receiver .settings-panel .just-saved > .save-tick {
-  animation: settings-saved 1800ms cubic-bezier(0.22, 1, 0.36, 1) 1;
-}
-body.receiver .settings-panel .just-saved .field-input,
-body.receiver .settings-panel .just-saved .switch {
-  border-color: oklch(0.58 0.14 150);
-  transition: border-color 120ms ease-out;
-}
-@keyframes settings-saved {
-  0%   { opacity: 0; transform: translateY(3px); }
-  12%  { opacity: 1; transform: translateY(0); }
-  72%  { opacity: 1; }
-  100% { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  body.receiver .settings-panel .just-saved > .save-tick {
-    animation: none;
-    opacity: 1;
-  }
-}
-
-/* ===== Settings drawer chrome — tab badge, spacer, close, section card ===== */
-
-body.receiver .settings-tab .badge {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 1px 5px;
-  font: 700 9px 'Inter', sans-serif;
-  letter-spacing: 0.1em;
-  background: #2a2a2e;
-  color: #c4c4ca;
-  border-radius: 2px;
-}
-body.receiver .settings-tab.active .badge {
-  background: oklch(0.22 0.06 175);
-  color: var(--vfd);
-}
-
-body.receiver .settings-spacer { flex: 1; }
-
-/* Close reads as a neutral faceplate "eject" key, not an alert; the key lights
-   cyan on press like the other illuminated controls. */
-body.receiver .settings-close {
-  flex: 0 0 auto;
-  background: linear-gradient(180deg, #34343a 0%, #1c1c20 100%);
-  border: 0;
-  border-left: 1px solid #0a0a0b;
-  color: #b0b0b8;
-  padding: 11px 18px;
-  font: 700 10px 'Inter', sans-serif;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
-body.receiver .settings-close:hover {
-  color: var(--vfd);
-  background: linear-gradient(180deg, #3e3e46 0%, #232329 100%);
-  text-shadow: 0 0 4px var(--vfd-glow-soft);
-}
-
-/* Faceplate silkscreen legend — prints the scope-chip key the way service
-   panels do, so HOT/RECAST/REBOOT tags read as a documented vocabulary
-   instead of unexplained colored tags. Sits between the tab bar and body. */
-body.receiver .settings-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px 18px;
-  padding: 7px 14px;
-  background: oklch(0.135 0.008 286);
-  border: 1px solid #0a0a0b;
-  border-top: 0;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
-}
-body.receiver .settings-legend .legend-label {
-  font: 700 9px 'Inter', sans-serif;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: #9a9aa2;
-}
-body.receiver .settings-legend .legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font: 600 10px 'Inter', sans-serif;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: #b4b4bc;
-}
-body.receiver .settings-legend .scope {
-  margin-top: 0;
-}
-body.receiver .settings-legend .legend-untagged {
-  padding: 1px 6px;
-  border: 1px dashed oklch(0.40 0.012 286);
-  border-radius: 2px;
-  font: 700 9px 'Inter', sans-serif;
-  letter-spacing: 0.06em;
-  color: #a2a2aa;
-}
-/* HOT is the untagged default. A chip on every live-applying row put 56
-   identical tags in the old Adapters pane; only rows with a consequence
-   (RECAST, REBOOT) keep one, and the legend names the blank. The HOT span
-   stays in the markup for the save path's scope contract. */
-body.receiver .settings-panel .field-row .scope.hot,
-body.receiver .settings-panel .source-enable .scope.hot {
-  display: none;
-}
-
-/* Sources — one collapsed card per adapter. The header is the whole
-   summary: name, live status, enable switch; the body opens on demand. */
-body.receiver .settings-pane[data-pane="sources"].active {
-  gap: 8px;
-}
-body.receiver .settings-section.source-card {
-  padding: 0;
-}
-body.receiver .source-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-right: 16px;
-}
-body.receiver .source-toggle {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  padding: 14px 16px;
-  background: transparent;
-  border: 0;
-  color: #dcdce2;
-  text-align: left;
-  cursor: pointer;
-}
-body.receiver .source-toggle:hover .source-name {
-  color: #fff;
-}
-body.receiver .source-chev {
-  flex: 0 0 auto;
-  width: 0;
-  height: 0;
-  border-left: 6px solid currentColor;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  opacity: 0.7;
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-body.receiver .source-toggle[aria-expanded="true"] .source-chev {
-  transform: rotate(90deg);
-}
-body.receiver .source-name {
-  font: 700 13px/1.2 'Inter', sans-serif;
-  letter-spacing: 0.02em;
-}
-body.receiver .source-status {
-  font: 600 10px/1.2 'Inter', sans-serif;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: #a2a2aa;
-}
-body.receiver .source-card.open .source-name {
-  color: var(--vfd);
-  text-shadow: 0 0 4px var(--vfd-glow-soft);
-}
-body.receiver .source-enable {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-body.receiver .source-enable .scope {
-  order: -1;
-  margin-top: 0;
-}
-body.receiver .source-body {
-  padding: 4px 16px 12px;
-  border-top: 1px solid #0a0a0b;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
-}
-body.receiver .source-body[hidden] {
-  display: none;
-}
-
-/* Rarely-touched tuning (limits, timeouts, buffer sizes) folds behind a
-   native disclosure: keyboard-operable for free, closed by default. */
-body.receiver .settings-more {
-  margin-top: 6px;
-  border-top: 1px solid oklch(0.20 0.012 286);
-}
-body.receiver .settings-more > summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 0 10px;
-  list-style: none;
-  cursor: pointer;
-  font: 600 12px/1.2 'Inter', sans-serif;
-  color: #b8b8c0;
-}
-body.receiver .settings-more > summary::-webkit-details-marker {
-  display: none;
-}
-body.receiver .settings-more > summary::before {
-  content: '';
-  width: 0;
-  height: 0;
-  border-left: 6px solid currentColor;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  opacity: 0.7;
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-body.receiver .settings-more[open] > summary::before {
-  transform: rotate(90deg);
-}
-body.receiver .settings-more > summary:hover {
-  color: #e4e4ea;
-}
-@media (prefers-reduced-motion: reduce) {
-  body.receiver .source-chev,
-  body.receiver .settings-more > summary::before {
-    transition: none;
-  }
-}
-
-/* Drawer keyboard focus — the same 2px VFD-cyan ring the faceplate
-   controls use (section 17A). Tabs sit in an overflow-x scroller, so
-   their ring draws inset rather than getting clipped. */
-body.receiver .settings-tab:focus-visible,
-body.receiver .settings-close:focus-visible {
-  outline: 2px solid var(--vfd);
-  outline-offset: -3px;
-}
-body.receiver .source-toggle:focus-visible,
-body.receiver .settings-more > summary:focus-visible,
-body.receiver .settings-panel .action-btn:focus-visible,
-body.receiver .settings-panel .tag .x:focus-visible,
-body.receiver .settings-panel .tag.add:focus-visible {
-  outline: 2px solid var(--vfd);
-  outline-offset: 2px;
-}
-
-/* Ghost buttons (Unlink, Clear, Remove, Add library, Dismiss) were 35%
-   alpha teal, ~1.5:1 on the drawer. Settings-scoped so the catalog
-   drawer's ghost buttons keep their own look. */
-body.receiver .settings-panel .action-btn.ghost {
-  border-color: oklch(0.34 0.04 175);
-  color: oklch(0.80 0.10 175);
-}
-body.receiver .settings-panel .action-btn.ghost:hover {
-  border-color: oklch(0.46 0.08 175);
-  color: var(--vfd);
-}
-
-/* Local Files library editor + browse — they sat unstyled on an inline
-   1fr/1fr grid that no other row used. Now they share the standard row
-   grammar: name | folder | remove on one line per library. */
-body.receiver .settings-panel .localfiles-library-list {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-body.receiver .settings-panel .localfiles-library-row {
-  display: grid;
-  grid-template-columns: minmax(0, 10rem) minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-  width: 100%;
-  max-width: 640px;
-}
-body.receiver .settings-panel .localfiles-browser {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-body.receiver .settings-panel .localfiles-browser .field-input {
-  width: auto;
-  min-width: 10rem;
-}
-body.receiver .settings-panel .cookies-form {
-  max-width: 640px;
-}
-
-/* Narrow chassis: the tab bar wraps instead of hiding tabs off-screen
-   behind a scrollbar; Close becomes a full-width bar under the tabs. */
-@container chassis (max-width: 640px) {
-  body.receiver .settings-tabs {
-    flex-wrap: wrap;
-    overflow-x: visible;
-  }
-  body.receiver .settings-tablist {
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-  }
-  body.receiver .settings-tab {
-    flex: 1 1 auto;
-    padding: 12px 10px;
-    letter-spacing: 0.14em;
-    border-bottom: 1px solid #0a0a0b;
-  }
-  body.receiver .settings-spacer {
-    display: none;
-  }
-  body.receiver .settings-close {
-    flex: 1 1 100%;
-    border-left: 0;
-  }
-  body.receiver .settings-panel .localfiles-library-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  body.receiver .settings-panel .localfiles-library-row .field-input.path {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
-}
-
-/* Unit beside a number field (MB, KB, px, 20 GB). */
-body.receiver .field-row .field-unit {
-  font: 500 11px/1 'Inter', sans-serif;
-  color: #a2a2aa;
-  white-space: nowrap;
-}
-/* Legend flattens the body's top edge the way the tab bar used to, so the
-   tabs -> legend -> body stack stays seam-free. */
-body.receiver .settings-legend + .settings-notice + .settings-body,
-body.receiver .settings-legend + .settings-body {
-  border-top: 0;
-  border-radius: 0 0 2px 2px;
-}
-
-/* Each section is a discrete brushed-metal module: a faint vertical sheen
-   plus a left highlight / right shadow bevel gives adjacent columns a seam
-   so they read as separate rack units instead of one flat panel. */
-body.receiver .settings-section {
-  background: linear-gradient(180deg, oklch(0.171 0.008 286) 0%, oklch(0.149 0.008 286) 100%);
-  border: 1px solid #0a0a0b;
-  border-radius: 3px;
-  padding: 14px 16px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.04),
-    inset 1px 0 0 rgba(255, 255, 255, 0.025),
-    inset -1px 0 0 rgba(0, 0, 0, 0.45);
-}
-body.receiver .settings-section.wide { grid-column: 1 / -1; }
-/* Section titles outrank the field labels under them: plain task words
-   ("Connection", "Video") at 12px/700 instead of 9px config-key hints. */
-body.receiver .settings-section h4 {
-  font: 700 12px/1.2 'Inter', sans-serif;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: #dcdce2;
-  margin: 0 0 6px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #0a0a0b;
-  box-shadow: 0 1px 0 rgba(255,255,255,0.04);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-/* Section path/state hint: lit cyan and engraved-looking, but set in Inter
-   caps — the 14-segment face can't render lowercase or "[ _ ]" glyphs, so a
-   path like [bridge.hls_buffer] turned to soup. DSEG stays reserved for the
-   numeric value readouts; printed labels read as printed labels. */
-body.receiver .settings-section h4 .hint {
-  margin-left: auto;
-  font: 600 10px 'Inter', sans-serif;
-  text-transform: uppercase;
-  color: oklch(0.74 0.11 175);
-  letter-spacing: 0.12em;
-  text-shadow: 0 0 3px var(--vfd-glow-soft);
-}
-body.receiver .settings-section .section-intro {
-  grid-column: 1 / -1;
-  max-width: 72ch;
-  margin: 4px 0 6px;
-  font: 400 12px/1.5 'Inter', sans-serif;
-  color: #a2a2aa;
-}
-/* Action rows (Test connectivity, Launch core) carry no scope chip. */
-body.receiver .field-row.action-field {
-  grid-template-columns: minmax(150px, 210px) minmax(0, 1fr);
-}
-body.receiver .field-row.action-row > .action-btn {
-  justify-self: start;
-}
-/* A scope chip stays level with its control even when an inline error
-   (.field-err) wraps onto a second grid row beneath the control. */
-body.receiver .field-row > .scope {
-  grid-row: 1;
-  grid-column: -2;
-  justify-self: stretch;
-}
-body.receiver .settings-panel .action-btn.danger {
-  color: oklch(0.80 0.15 25);
-  border-color: oklch(0.44 0.15 25);
-}
-body.receiver .settings-panel .action-btn.danger:hover {
-  color: oklch(0.88 0.13 25);
-  background: linear-gradient(180deg, oklch(0.26 0.06 25) 0%, oklch(0.18 0.05 25) 100%);
-}
-
-/* Settings · Advanced — HLS buffer renders as a dense two-column parameter
-   sheet so the full-width section stops stranding ten readouts in a wall of
-   empty black. Each row keeps its label / readout / scope shape, but the
-   columns are pinned to fixed widths: every value input lands on the same
-   vertical line and every (uniform RECAST) chip lines up beside it, the way
-   a real spec panel is laid out. */
-body.receiver .hls-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  column-gap: 30px;
-  align-items: start;
-}
-body.receiver .hls-grid > h4 {
-  grid-column: 1 / -1;
-}
-body.receiver .hls-grid .field-row {
-  grid-template-columns: minmax(0, 1fr) 96px 60px var(--tag-col);
-  column-gap: 8px;
-  padding: 7px 0;
-  border-bottom: 0;
-}
-body.receiver .hls-grid .field-row > label {
-  justify-self: start;
-}
-body.receiver .hls-grid .field-row > .field-input,
-body.receiver .hls-grid .field-row > .switch,
-body.receiver .hls-grid .field-row > .row-end {
-  justify-self: end;
-}
-/* One column on a narrow chassis — the two-up grid would crush the labels. */
-@container chassis (max-width: 760px) {
-  body.receiver .hls-grid {
-    grid-template-columns: 1fr;
-    column-gap: 0;
-  }
-}
-/* Narrow chassis: label stacks above its control; the control and its
-   scope chip share the second line. */
-@container chassis (max-width: 640px) {
-  body.receiver .field-row,
-  body.receiver .field-row.action-field,
-  body.receiver .hls-grid .field-row {
-    grid-template-columns: minmax(0, 1fr) var(--tag-col);
-    gap: 6px 10px;
-  }
-  body.receiver .field-row > label,
-  body.receiver .field-row .field-err {
-    grid-column: 1 / -1;
-  }
-  body.receiver .field-row > .scope {
-    grid-row: 2;
-  }
-  body.receiver .field-row:has(> .row-end),
-  body.receiver .hls-grid .field-row:has(> .row-end) {
-    grid-template-columns: auto minmax(0, 1fr) var(--tag-col);
-  }
-  body.receiver .settings-panel .field-row > .field-input,
-  body.receiver .settings-panel .field-row > .field-input.path {
-    max-width: none;
-  }
-  body.receiver .hls-grid .field-row > .field-input,
-  body.receiver .hls-grid .field-row > .switch,
-  body.receiver .hls-grid .field-row > .row-end {
-    justify-self: start;
-  }
-}
-
-/* Mobile sizing */
-@media (max-width: 600px) {
-  body.receiver .switch { width: 50px; height: 26px; }
-  body.receiver .switch::before { width: 20px; height: 20px; }
-  body.receiver .switch.on::before { left: 28px; }
-  body.receiver .settings-close { min-height: 40px; }
-}
-
-/* 4C: bundled-provider rows in the Catalog pane — ported verbatim
-   from the v24 mockup, lines 2098-2121. */
-body.receiver .settings-panel .provider-row {
-  display: grid;
-  grid-template-columns: 56px 1fr auto auto;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid #2b2b2f;
-}
-body.receiver .settings-panel .provider-row:last-child { border-bottom: 0; }
-body.receiver .settings-panel .provider-row .icon {
-  background: #1a1a1d;
-  color: oklch(0.62 0.06 200);
-  font: 700 11px 'DSEG14-Classic', monospace;
-  text-align: center;
-  padding: 6px 8px;
-  border-radius: 2px;
-  letter-spacing: 0.06em;
-}
-body.receiver .settings-panel .provider-row .icon.cartoon { color: oklch(0.62 0.06 80); }
-body.receiver .settings-panel .provider-row .icon.toonami { color: oklch(0.62 0.06 280); }
-body.receiver .settings-panel .provider-row .meta .name {
-  font: 600 12px 'Inter', sans-serif;
-  color: #d4d4d8;
-}
-body.receiver .settings-panel .provider-row .meta .stat {
-  /* origin · kind · URL is lowercase text: Inter, not a segment face. */
-  font: 400 11px/1.4 'Inter', sans-serif;
-  font-variant-numeric: tabular-nums;
-  color: #8e8e96;
-  margin-top: 2px;
-  letter-spacing: 0;
-  overflow-wrap: anywhere;
-}
-body.receiver .settings-panel .provider-row .meta .stat code {
-  font-family: inherit;
-  color: var(--vfd);
-  background: transparent;
-}
-body.receiver .settings-panel .provider-row .channel-count {
-  font: 700 11px 'DSEG7-Classic', monospace;
-  color: var(--vfd);
-  text-shadow: 0 0 3px var(--vfd-glow-soft);
-}
-
-/* 4C: single-column pane override (Catalog pane uses .single-col). */
-body.receiver .settings-pane.single-col.active { grid-template-columns: 1fr; }
-
-/* 4C: inline-confirm state for the destructive restore-defaults action. */
-body.receiver .settings-panel .field-row.confirming > .scope { visibility: hidden; }
-body.receiver .settings-panel .field-row.confirming > div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-body.receiver .settings-panel .confirm-prompt {
-  font-size: 11px;
-  color: var(--vfd-dim);
-}
-body.receiver .settings-panel .action-btn.cancel {
-  /* uses the default .action-btn cyan border + neutral text */
-}
-body.receiver .settings-panel .action-btn.confirm {
-  color: oklch(0.78 0.16 25);
-  border-color: oklch(0.40 0.16 25);
-}
-
-/* 4D: adapter pane — hint badge inline in section heading. */
-body.receiver .settings-section .hint {
-  font-size: 10px;
-  font-weight: 400;
-  color: oklch(0.74 0.11 175);
-  letter-spacing: 0;
-  margin-left: 8px;
-  text-transform: uppercase;
-}
-
-/* 4D: adapter pane — subheading between field groups. */
-body.receiver .settings-subhead {
-  font-size: 11px;
-  font-weight: 600;
-  color: oklch(0.74 0.11 175);
-  letter-spacing: 0;
-  text-transform: uppercase;
-  margin: 18px 0 6px 0;
-}
-
-/* 4E — Account / link sub-section */
-body.receiver .settings-link { padding: 4px 0 10px; border-bottom: 1px solid oklch(0.18 0.012 286); margin-bottom: 6px; }
-body.receiver .settings-link .link-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-body.receiver .settings-link .link-status { font-size: 12px; color: oklch(0.80 0.12 150); }
-body.receiver .settings-link .link-line.err .link-status { color: oklch(0.82 0.16 25); }
-body.receiver .settings-link .badge.off { font-size: 9px; letter-spacing: 0.06em; padding: 2px 7px; border-radius: 2px; border: 1px solid oklch(0.40 0.16 25); color: oklch(0.82 0.16 25); }
-body.receiver .settings-link .help { font: 400 11px 'Inter', sans-serif; color: #8e8e96; margin-top: 2px; display: block; letter-spacing: 0.01em; }
-body.receiver .settings-link .link-pin-wrap { padding: 2px 0; }
-body.receiver .settings-link .link-pin { font-family: 'DSEG7-Classic', monospace; font-weight: 700; font-size: 30px; letter-spacing: 0.30em; color: var(--vfd); text-shadow: 0 0 7px var(--vfd-glow-soft); padding: 4px 0 2px; }
-body.receiver .settings-link .link-count { font-size: 11px; color: #8e8e96; }
-body.receiver .settings-link .link-waiting { font-size: 11px; color: var(--lock-amber); letter-spacing: 0.04em; margin-top: 4px; }
-body.receiver .settings-link .link-warn { font-size: 10px; color: oklch(0.82 0.16 25); margin-top: 5px; }
-body.receiver .settings-link .link-credform .action-row .action-btn { margin-left: auto; }
-/* Collapse-when-linked: linked phase shows only the one-liner (the template
-   already emits just .link-line for linked); pending/error/unlinked expand. */
-body.receiver .settings-link[data-link-phase="linked"] { padding-bottom: 8px; }
 
 /* ---- Audio / EQ strip --------------------------------------------- */
 body.receiver .audio-strip {
@@ -7387,87 +6275,6 @@ body.receiver .sw-cell .sw-lbl { color: var(--silk); font: 700 9px 'Inter', sans
 }
 @media (prefers-reduced-motion: reduce) {
   body.receiver .dsp-knob .volume-dial { transition: none; }
-}
-/* 4F — URL adapter custom widgets */
-body.receiver .tag-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-body.receiver .tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  background: oklch(0.12 0.02 250);
-  border: 1px solid oklch(0.18 0.02 250);
-  border-radius: 4px;
-  font-size: 12px;
-}
-body.receiver .tag .x {
-  padding: 0 2px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0.85;
-}
-body.receiver .tag .x:hover { opacity: 1; }
-body.receiver .tag.add {
-  cursor: pointer;
-  color: var(--vfd);
-  border-style: dashed;
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-}
-/* .tag sets display, which would beat the UA [hidden] rule. */
-body.receiver .tag-list [hidden] {
-  display: none;
-}
-body.receiver .tag-add-form {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-body.receiver .tag-add-form .field-input {
-  width: 16rem;
-  max-width: 100%;
-}
-body.receiver .cookies-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-body.receiver .cookies-paste {
-  width: 100%;
-  resize: vertical;
-  font-family: ui-monospace, monospace;
-  font-size: 12px;
-  background: oklch(0.08 0.02 250);
-  border: 1px solid oklch(0.16 0.02 250);
-  color: inherit;
-  padding: 8px;
-  border-radius: 4px;
-}
-body.receiver .cookies-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-body.receiver .status-pill {
-  padding: 3px 8px;
-  border-radius: 10px;
-  font-size: 11px;
-  background: oklch(0.20 0.06 175);
-  color: var(--vfd);
-}
-body.receiver .status-pill.dim {
-  background: oklch(0.12 0.02 250);
-  color: oklch(0.55 0.02 250);
 }
 body.receiver .widget-err {
   color: oklch(0.72 0.18 25);
@@ -8115,22 +6922,23 @@ body.receiver .remote-pad {
   }
 }
 
-/* ===== Picture calibration pad (Settings → Video & Audio) =====
+/* ===== Picture calibration pad (Setup → Picture) =====
    A small service-menu module: mode keys and a D-pad on the left, a CRT
-   diagram of the draft picture on the right. Reuses .panel-key and
-   .action-btn so it reads as part of the same faceplate. */
-body.receiver .calib-note {
-  margin-top: 6px;
-  font: 400 11px/1.4 'Inter', sans-serif;
-  color: #8e8e96;
+   diagram of the draft picture on the right. */
+body.receiver .calib-preview {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 12px;
 }
-body.receiver .calib-pad[hidden],
-body.receiver .calib-fields[hidden],
-body.receiver .calib-note[hidden] {
-  display: none;
+body.receiver .calib-preview .section-intro { max-width: 40ch; }
+body.receiver .calib-note {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--quiet);
 }
 body.receiver .calib-pad {
-  margin: 6px 0 4px;
+  margin: 14px 0 0;
   padding: 12px 14px 14px;
   border: 1px solid oklch(0.22 0.012 286);
   border-radius: 3px;
@@ -8145,10 +6953,8 @@ body.receiver .calib-head {
   margin-bottom: 12px;
 }
 body.receiver .calib-title {
-  font: 700 10px 'Inter', sans-serif;
-  letter-spacing: var(--silk-track-legend);
-  text-transform: uppercase;
-  color: var(--silk);
+  color: var(--ink);
+  font-weight: 600;
 }
 body.receiver .calib-title::before {
   content: "";
@@ -8161,12 +6967,12 @@ body.receiver .calib-title::before {
   background: #3a3a3e;
 }
 body.receiver .calib.calibrating .calib-title::before {
-  background: var(--lock-amber);
-  box-shadow: 0 0 6px var(--lock-amber-glow);
+  background: var(--vfd);
+  box-shadow: 0 0 6px var(--vfd-glow);
 }
 body.receiver .calib-status {
-  font: 400 12px/1.4 'Inter', sans-serif;
-  color: #c4c4ca;
+  color: var(--quiet);
+  font-size: 13px;
 }
 body.receiver .calib-body {
   display: flex;
@@ -8184,14 +6990,14 @@ body.receiver .calib-mode {
   display: flex;
   gap: 4px;
 }
-body.receiver .calib-mode .panel-key[aria-pressed="true"] {
+body.receiver .calib-mode .setup-key[aria-pressed="true"] {
   color: var(--vfd);
   text-shadow: 0 0 3px var(--vfd-glow-soft);
 }
 body.receiver .calib-dpad {
   display: grid;
-  grid-template-columns: repeat(3, 38px);
-  grid-template-rows: repeat(3, 38px);
+  grid-template-columns: repeat(3, 44px);
+  grid-template-rows: repeat(3, 44px);
   grid-template-areas:
     ". up ."
     "left centre right"
@@ -8199,30 +7005,26 @@ body.receiver .calib-dpad {
   gap: 4px;
 }
 body.receiver .calib-dpad .calib-key {
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   padding: 0;
-  font-size: 11px;
-  letter-spacing: 0;
   touch-action: manipulation;
 }
 body.receiver .calib-dpad .calib-up { grid-area: up; }
 body.receiver .calib-dpad .calib-left { grid-area: left; }
-body.receiver .calib-dpad .calib-centre { grid-area: centre; font-size: 9px; letter-spacing: 0.08em; }
+body.receiver .calib-dpad .calib-centre { grid-area: centre; font-size: 11px; }
 body.receiver .calib-dpad .calib-right { grid-area: right; }
 body.receiver .calib-dpad .calib-down { grid-area: down; }
-body.receiver .calib-pad .panel-key[disabled] {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
 body.receiver .calib-diagram {
   position: relative;
   width: 168px;
   aspect-ratio: 4 / 3;
   overflow: hidden;
   background: #050507;
-  border: 1px solid oklch(0.26 0.012 286);
-  border-radius: 8px / 10px;
+  /* The tube's dark surround, so a full-size picture still shows its edge. */
+  border: 7px solid #131316;
+  outline: 1px solid #000;
+  border-radius: 14px / 12px;
   box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.8);
 }
 body.receiver .calib-picture {
@@ -8239,25 +7041,24 @@ body.receiver .calib-picture {
 }
 body.receiver .calib-values {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 8px 24px;
   margin-top: 14px;
 }
 body.receiver .calib-value {
   display: grid;
-  grid-template-columns: 70px 5.5rem auto;
+  grid-template-columns: 76px 5.5rem auto;
   align-items: center;
   gap: 6px;
-  font: 500 12px/1.35 'Inter', sans-serif;
-  color: #c4c4ca;
+  color: var(--ink);
 }
 body.receiver .settings-panel .calib-value .field-input.num {
   width: 5.5rem;
 }
 body.receiver .calib-hint {
   margin: 12px 0 0;
-  font: 400 11px/1.4 'Inter', sans-serif;
-  color: #8e8e96;
+  font-size: 13px;
+  color: var(--quiet);
 }
 body.receiver .calib-actions {
   display: flex;
@@ -8268,9 +7069,6 @@ body.receiver .calib-actions {
 }
 body.receiver .calib-spacer {
   flex: 1 1 auto;
-}
-body.receiver .calib-actions .action-btn[hidden] {
-  display: none;
 }
 @media (prefers-reduced-motion: reduce) {
   body.receiver .calib-picture {
@@ -8313,4 +7111,673 @@ body.receiver .calib-actions .action-btn[hidden] {
   body.receiver .input-panel .paste-input {
     font-size: 16px;
   }
+}
+
+/* ===== Setup screen (settings-*.html, settings-nav.js) =====
+   Takes the front panel's place while settings-open is on the body. Same
+   metal, glass and keys as the front panel, but laid out to be read: one page at a
+   time, words left, controls right. Amber means a restart is needed and
+   nothing else. */
+body.receiver.settings-open .receiver-inner { display: none; }
+body.receiver.settings-open .receiver { min-height: 100dvh; }
+
+body.receiver .settings-panel {
+  display: none;
+  position: relative;
+  z-index: 1;
+  --well: #0b0b0d;
+  --groove: #0d0d0f;
+  --lip: rgba(255, 255, 255, 0.05);
+  --ink: #ececf0;
+  --body: #cfcfd5;
+  --quiet: #a9a9b1;
+  --err: oklch(0.79 0.14 25);
+  --ok: oklch(0.82 0.14 150);
+  --press: cubic-bezier(0.22, 1, 0.36, 1);
+  color: var(--body);
+  font: 400 14px/1.45 'Inter', system-ui, sans-serif;
+}
+body.receiver.settings-open .settings-panel { display: block; }
+body.receiver .settings-panel [hidden] { display: none !important; }
+body.receiver .settings-panel :focus-visible {
+  outline: 2px solid var(--vfd);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+body.receiver .settings-panel .page-title:focus-visible,
+body.receiver .settings-panel .settings-topbar-title:focus-visible { outline: none; }
+
+body.receiver .settings-panel .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Keys */
+body.receiver .setup-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 1px solid #0a0a0b;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #3d3d42, #242428);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.13), 0 2px 0 #0b0b0c;
+  color: #dadae0;
+  font: 600 13px/1.2 'Inter', system-ui, sans-serif;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms, color 150ms, transform 80ms;
+}
+body.receiver .setup-key:hover { background: linear-gradient(180deg, #4a4a50, #2e2e33); color: #fff; }
+body.receiver .setup-key:active { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 0 #0b0b0c; }
+body.receiver .setup-key[disabled] { opacity: 0.5; cursor: default; }
+body.receiver .setup-key.small { min-height: 32px; padding: 0 12px; }
+body.receiver .setup-key.go { color: var(--vfd); }
+body.receiver .setup-key.danger { color: oklch(0.79 0.14 25); }
+body.receiver .setup-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--vfd);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* Top: what is playing, and the way out */
+body.receiver .settings-topbar { display: none; }
+body.receiver .settings-strip { display: flex; gap: 12px; margin-top: 14px; }
+body.receiver .settings-strip .setup-key { min-height: 44px; padding: 0 24px; }
+body.receiver .settings-glass {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 28px;
+  min-width: 0;
+  height: 44px;
+  padding: 0 18px;
+  overflow: hidden;
+  border: 1px solid #000;
+  border-radius: 3px;
+  background: radial-gradient(120% 160% at 30% 0, #061512, #020504 70%);
+  box-shadow: inset 0 2px 8px #000, 0 1px 0 var(--lip);
+  color: var(--vfd);
+  font: 700 16px 'DSEG14-Classic', monospace;
+  text-transform: uppercase;
+}
+/* Titles hold letters the segment face cannot draw. */
+body.receiver .settings-now {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--vfd-caption);
+  font: 500 14px 'Inter', system-ui, sans-serif;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+/* Restart needed */
+body.receiver .settings-restart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: center;
+  margin-top: 12px;
+  padding: 10px 16px;
+  border: 1px solid oklch(0.45 0.10 75);
+  border-radius: 3px;
+  background: oklch(0.24 0.045 75);
+  color: oklch(0.94 0.04 80);
+}
+body.receiver .settings-restart .restart-lamp {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff3d6, var(--lock-amber) 65%);
+  box-shadow: 0 0 0 2px #0b0b0c, 0 0 8px 2px var(--lock-amber-glow);
+}
+body.receiver .settings-restart a { color: inherit; font-weight: 650; text-underline-offset: 3px; }
+body.receiver .settings-restart .restart-how { grid-column: 2; }
+body.receiver .settings-restart summary {
+  width: fit-content;
+  color: var(--lock-amber);
+  font-weight: 600;
+  cursor: pointer;
+}
+body.receiver .settings-restart .restart-how p { padding: 4px 0; max-width: 75ch; }
+body.receiver .settings-panel code { font: inherit; font-weight: 600; font-feature-settings: 'ss02', 'zero'; }
+
+/* Menu */
+body.receiver .settings-cols {
+  display: grid;
+  grid-template-columns: 256px minmax(0, 1fr);
+  gap: 0 44px;
+  align-items: start;
+  margin-top: 14px;
+}
+body.receiver .settings-rail {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100dvh - 24px);
+  padding: 12px 10px 14px;
+  overflow-y: auto;
+  border: 1px solid #000;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #18181b, #151517);
+  box-shadow: inset 0 1px 4px #000, 0 1px 0 var(--lip);
+  scrollbar-width: thin;
+}
+body.receiver .settings-find { position: relative; }
+body.receiver .settings-find .icon {
+  position: absolute;
+  top: 50%;
+  left: 11px;
+  margin-top: -8px;
+  color: var(--quiet);
+  pointer-events: none;
+}
+body.receiver .settings-find input {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px 0 36px;
+  border: 1px solid #000;
+  border-radius: 3px;
+  background: var(--well);
+  box-shadow: inset 0 1px 4px #000, 0 1px 0 var(--lip);
+  color: var(--ink);
+  caret-color: var(--vfd);
+}
+body.receiver .settings-find input::placeholder { color: var(--quiet); opacity: 1; }
+body.receiver .settings-find input::-webkit-search-cancel-button { filter: invert(0.7); }
+body.receiver .settings-hits { margin-top: 8px; }
+body.receiver .settings-hits a {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 3px;
+  color: var(--ink);
+  font-weight: 550;
+  text-decoration: none;
+}
+body.receiver .settings-hits a:hover,
+body.receiver .settings-hits a.sel { background: #2b2b30; }
+body.receiver .settings-hits small { display: block; color: var(--quiet); font-size: 12px; font-weight: 400; }
+body.receiver .settings-hits p:not(.sr-only) { padding: 14px 10px; color: var(--quiet); }
+
+body.receiver .nav-group { padding: 16px 10px 6px; color: var(--quiet); font-size: 12px; font-weight: 600; }
+body.receiver .nav-list a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--body);
+  font-weight: 500;
+  text-decoration: none;
+}
+body.receiver .nav-list a:hover { background: #222226; color: #fff; }
+body.receiver .nav-list a[aria-current] {
+  border-color: #000;
+  background: linear-gradient(180deg, #46464b, #303034);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: var(--vfd);
+  font-weight: 600;
+}
+body.receiver .nav-list a > .icon,
+body.receiver .nav-list .phone-only { display: none; }
+body.receiver .nav-lamp {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #4a4a50, #111113 70%);
+  box-shadow: 0 0 0 2px #0b0b0c, 0 1px 0 2px rgba(255, 255, 255, 0.06);
+}
+body.receiver .nav-lamp.on { background: radial-gradient(circle at 35% 30%, #e6fff0, var(--lamp-green) 65%); }
+body.receiver .nav-lamp.cast {
+  background: radial-gradient(circle at 35% 30%, #eafffb, var(--vfd) 65%);
+  box-shadow: 0 0 0 2px #0b0b0c, 0 0 8px 1px var(--vfd-glow);
+}
+body.receiver .nav-name { white-space: nowrap; }
+body.receiver .nav-state {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 450;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body.receiver .nav-list a[aria-current] .nav-state { color: #c9c9cf; }
+body.receiver .nav-list a .nav-state.bad { color: var(--err); font-weight: 600; }
+body.receiver .nav-list a .nav-state.wait { color: var(--lock-amber); font-weight: 600; }
+
+/* Page */
+body.receiver .settings-body { min-width: 0; max-width: 940px; padding: 14px 0 60px; }
+body.receiver .page-title { color: var(--ink); font-size: 24px; font-weight: 650; line-height: 1.2; letter-spacing: -0.01em; }
+body.receiver .page-desc { max-width: 62ch; color: var(--quiet); text-wrap: pretty; }
+body.receiver .settings-section { margin-top: 34px; }
+body.receiver .settings-section > h3,
+body.receiver .settings-more > summary { color: var(--ink); font-size: 16px; font-weight: 650; }
+body.receiver .settings-section > .section-intro { max-width: 64ch; margin-top: 4px; }
+body.receiver .settings-panel .section-intro { color: var(--quiet); }
+body.receiver .settings-rows {
+  margin-top: 10px;
+  border-top: 1px solid var(--groove);
+  box-shadow: inset 0 1px 0 var(--lip);
+}
+body.receiver .settings-more { margin-top: 34px; }
+body.receiver .settings-more > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  min-height: 40px;
+  list-style: none;
+  cursor: pointer;
+}
+body.receiver .settings-more > summary::-webkit-details-marker { display: none; }
+body.receiver .settings-more > summary .icon { color: var(--quiet); transition: transform 160ms var(--press); }
+body.receiver .settings-more[open] > summary .icon { transform: rotate(90deg); }
+body.receiver .settings-more > summary small { color: var(--quiet); font-size: 13px; font-weight: 400; }
+
+/* Rows: words left, control right */
+body.receiver .field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+  gap: 4px 40px;
+  align-items: start;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--groove);
+  box-shadow: 0 1px 0 var(--lip);
+  scroll-margin: 120px;
+}
+body.receiver .field-row.is-wide { grid-template-columns: minmax(0, 260px) minmax(0, 1fr); }
+body.receiver .page-head.field-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 24px;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+body.receiver .page-head > .page-desc { grid-column: 1; }
+body.receiver .page-head > .switch { grid-column: 2; grid-row: 1 / 3; }
+body.receiver .page-head > .field-msg { grid-column: 1 / -1; }
+body.receiver .field-label { display: block; color: var(--ink); font-weight: 600; }
+body.receiver .field-row .help { max-width: 52ch; margin-top: 2px; color: var(--quiet); font-size: 13px; text-wrap: pretty; }
+body.receiver .field-ctl { min-width: 0; }
+body.receiver .field-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+body.receiver .field-unit { color: var(--quiet); }
+body.receiver .field-row.hit { animation: setup-hit 2.2s var(--press); }
+@keyframes setup-hit {
+  0%, 40% { background: oklch(0.36 0.06 175 / 0.75); }
+  100% { background: transparent; }
+}
+
+/* Typed values use Inter: the segment faces garble lowercase, dots and
+   paths. ss02 and the slashed zero tell I/l/1 and 0/O apart. */
+body.receiver .settings-panel .field-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid #000;
+  border-radius: 3px;
+  background: var(--well);
+  box-shadow: inset 0 1px 5px #000, 0 1px 0 var(--lip);
+  color: var(--ink);
+  font: 550 14px/1.3 'Inter', system-ui, sans-serif;
+  font-feature-settings: 'ss02', 'zero', 'tnum';
+  caret-color: var(--vfd);
+}
+body.receiver .settings-panel .field-input:hover { border-color: #3c3c42; }
+body.receiver .settings-panel .field-input:focus-visible { outline: 2px solid var(--vfd); outline-offset: 0; }
+body.receiver .settings-panel .field-input::placeholder { color: #9b9ba3; font-weight: 400; opacity: 1; }
+body.receiver .settings-panel .field-input.num { width: 112px; appearance: textfield; }
+body.receiver .settings-panel .field-input.num::-webkit-inner-spin-button,
+body.receiver .settings-panel .field-input.num::-webkit-outer-spin-button { margin: 0; appearance: none; }
+body.receiver .settings-panel .field-row.has-err .field-input { border-color: oklch(0.55 0.17 25); }
+body.receiver .settings-panel textarea.field-input { height: 104px; padding: 10px 12px; font-weight: 400; resize: vertical; }
+body.receiver .field-select { position: relative; display: block; flex: 1 1 180px; min-width: 0; }
+body.receiver .field-select select { padding-right: 36px; appearance: none; cursor: pointer; }
+body.receiver .field-select option { background: #141416; }
+body.receiver .field-select .icon { position: absolute; top: 11px; right: 12px; color: var(--quiet); pointer-events: none; }
+
+body.receiver .seg {
+  display: flex;
+  gap: 3px;
+  width: 100%;
+  padding: 3px;
+  border: 1px solid #000;
+  border-radius: 4px;
+  background: var(--well);
+  box-shadow: inset 0 1px 5px #000, 0 1px 0 var(--lip);
+}
+body.receiver .seg label { position: relative; flex: 1 1 0; min-width: min-content; cursor: pointer; }
+body.receiver .seg input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+body.receiver .seg span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 2px;
+  color: #c3c3ca;
+  font-size: 13px;
+  font-weight: 550;
+  text-align: center;
+}
+body.receiver .seg label:hover span { color: #fff; }
+body.receiver .seg input:checked + span {
+  background: linear-gradient(180deg, #46464b, #303034);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: var(--vfd);
+}
+body.receiver .seg input:focus-visible + span { outline: 2px solid var(--vfd); outline-offset: 1px; }
+
+/* The word beside the switch is part of it, so it can be pressed too. */
+body.receiver .settings-panel .switch {
+  width: 48px;
+  height: 26px;
+  margin: 6px 40px 6px 0;
+  border-color: #000;
+  border-radius: 13px;
+  background: var(--well);
+  box-shadow: inset 0 1px 4px #000, 0 1px 0 var(--lip);
+}
+body.receiver .settings-panel .switch::before {
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  background: radial-gradient(circle at 35% 30%, #8b8b92, #45454b);
+  box-shadow: none;
+}
+body.receiver .settings-panel .switch::after {
+  content: "Off";
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 1px);
+  padding-left: 12px;
+  color: var(--body);
+  font-weight: 550;
+  transform: translateY(-50%);
+}
+body.receiver .settings-panel .switch.on { border-color: oklch(0.50 0.10 175); background: oklch(0.27 0.06 175); }
+body.receiver .settings-panel .switch.on::before { left: 25px; background: radial-gradient(circle at 35% 30%, #eafffb, var(--vfd) 70%); }
+body.receiver .settings-panel .switch.on::after { content: "On"; color: var(--vfd); }
+
+/* What happened to a row: error, waiting for a restart, saved, a question */
+body.receiver .field-msg { font-size: 13px; }
+body.receiver .field-msg > div,
+body.receiver .field-msg > .field-note { margin-top: 7px; color: var(--quiet); }
+body.receiver .field-err,
+body.receiver .field-wait,
+body.receiver .field-ok { display: flex; align-items: flex-start; gap: 8px; }
+body.receiver .field-err > span { min-width: 0; }
+body.receiver .field-msg > .field-err { color: var(--err); }
+body.receiver .field-msg > .field-wait { color: var(--lock-amber); }
+body.receiver .field-msg > .field-ok { color: var(--ok); }
+body.receiver .field-msg > .field-ask,
+body.receiver .field-ctl .field-ask {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid #3a3a40;
+  border-radius: 3px;
+  background: #17171a;
+  color: var(--ink);
+}
+body.receiver .field-ask .field-line { margin-top: 10px; }
+body.receiver .msg-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  background: currentColor;
+  -webkit-mask: var(--glyph) center / contain no-repeat;
+  mask: var(--glyph) center / contain no-repeat;
+}
+body.receiver .msg-icon.warn { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2 14.5 13.5h-13zM8 6.5v3.2M8 11.8v.1'/%3E%3C/svg%3E"); }
+body.receiver .msg-icon.wait { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 8a5 5 0 1 1-1.6-3.7M13 2v3h-3'/%3E%3C/svg%3E"); }
+body.receiver .msg-icon.ok { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 8.5 3.3 3.3L13 5'/%3E%3C/svg%3E"); }
+body.receiver .msg-icon.close { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='m4 4 8 8M12 4l-8 8'/%3E%3C/svg%3E"); }
+body.receiver .action-result { display: none; margin-top: 9px; color: var(--quiet); font-size: 13px; overflow-wrap: anywhere; }
+body.receiver .action-result.shown { display: block; }
+body.receiver .action-result.ok { color: var(--ok); }
+body.receiver .action-result.err,
+body.receiver .settings-panel .widget-err { color: var(--err); }
+body.receiver .settings-panel .widget-err { margin-top: 7px; font-size: 13px; }
+body.receiver .settings-warn {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid oklch(0.45 0.13 25);
+  border-radius: 3px;
+  background: oklch(0.22 0.05 25);
+  color: oklch(0.92 0.03 25);
+}
+body.receiver .settings-notice {
+  position: sticky;
+  bottom: 16px;
+  z-index: 4;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 20px;
+  padding: 10px 16px;
+  border: 1px solid #3a3a40;
+  border-radius: 3px;
+  background: #17171a;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
+  color: var(--ink);
+}
+body.receiver .settings-notice.ok { color: var(--ok); }
+body.receiver .settings-notice.err { color: var(--err); }
+
+/* Account */
+body.receiver .link-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-height: 38px; }
+body.receiver .link-line.ok .link-status { color: var(--ok); font-weight: 600; }
+body.receiver .link-line.err .link-status { color: var(--err); }
+body.receiver .link-pin {
+  width: fit-content;
+  margin: 8px 0;
+  padding: 14px 20px;
+  border: 1px solid #000;
+  border-radius: 3px;
+  background: var(--well);
+  color: var(--vfd);
+  font: 700 32px 'DSEG14-Classic', monospace;
+  letter-spacing: 0.12em;
+}
+body.receiver .link-count { color: var(--quiet); font-size: 13px; }
+body.receiver .setup-key + .link-count { margin-top: 8px; }
+body.receiver .link-warn { color: var(--err); font-size: 13px; }
+body.receiver .link-credform { display: grid; gap: 10px; justify-items: start; }
+body.receiver .link-field { display: grid; gap: 4px; width: 100%; color: var(--ink); }
+
+/* Lists a source keeps: sites, folders, files */
+body.receiver .tag-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+body.receiver .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding-left: 10px;
+  border: 1px solid #000;
+  border-radius: 3px;
+  background: var(--well);
+  box-shadow: 0 1px 0 var(--lip);
+  font-size: 13px;
+}
+body.receiver .tag .x {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+  cursor: pointer;
+}
+body.receiver .tag .x:hover { color: #fff; }
+body.receiver .tag .x .icon,
+body.receiver .tag .x .msg-icon { width: 12px; height: 12px; margin: 0; }
+body.receiver .tag-add-form { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+body.receiver .tag-add-form .field-input { flex: 1 1 160px; width: auto; height: 32px; }
+body.receiver .cookies-paste + .field-line { margin-top: 8px; }
+body.receiver .localfiles-library-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+body.receiver .settings-panel .localfiles-drawer { margin-top: 14px; }
+body.receiver .settings-panel .localfiles-drawer .catalog-top { display: flex; align-items: center; gap: 12px; }
+body.receiver .settings-panel .localfiles-drawer .catalog-title { color: var(--ink); font: 550 14px 'Inter', system-ui, sans-serif; overflow-wrap: anywhere; }
+
+/* SETUP key on the front panel: lit while a saved change waits for a restart */
+body.receiver .gear-btn .setup-lamp {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff3d6, var(--lock-amber) 65%);
+  box-shadow: 0 0 6px var(--lock-amber-glow);
+}
+body.receiver .gear-btn .setup-lamp[hidden] { display: none; }
+
+/* Too narrow for words and control side by side: the control goes below */
+@container chassis (max-width: 1000px) {
+  body.receiver .settings-cols { gap: 0 28px; }
+  body.receiver .field-row:not(.page-head),
+  body.receiver .field-row.is-wide { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  body.receiver .field-row.is-switch { grid-template-columns: minmax(0, 1fr) auto; gap: 0 20px; }
+  body.receiver .field-row.is-switch .field-ctl { display: contents; }
+  body.receiver .field-row.is-switch .field-msg { grid-column: 1 / -1; }
+}
+
+/* Phone: the menu is a screen of its own and pages open on top of it */
+@container chassis (max-width: 700px) {
+  body.receiver.settings-open .status-bar,
+  body.receiver .settings-strip { display: none; }
+  body.receiver .settings-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr) 92px;
+    align-items: center;
+    min-height: 56px;
+    margin: 0 -20px;
+    padding: 6px 12px;
+    border-bottom: 1px solid #000;
+    background: linear-gradient(180deg, #303035, #26262a);
+    box-shadow: 0 1px 0 var(--lip), 0 6px 14px -6px #000;
+  }
+  /* Flush with the top edge, unless the first-run banner is above it. */
+  body.receiver:not(.setup) .settings-topbar { margin-top: -18px; }
+  body.receiver .settings-topbar .setup-key { min-height: 44px; }
+  body.receiver .settings-topbar .back { justify-self: start; gap: 4px; padding: 0 12px 0 8px; }
+  body.receiver .settings-topbar [data-settings-done] { grid-column: 3; justify-self: end; }
+  body.receiver .settings-topbar-title {
+    grid-column: 2;
+    grid-row: 1;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: 16px;
+    font-weight: 650;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  body.receiver .settings-restart { margin: 0 -20px; padding: 10px 20px; border-width: 0 0 1px; border-radius: 0; }
+  body.receiver .settings-restart summary { padding: 6px 0; }
+  body.receiver .settings-cols { display: block; margin-top: 0; }
+  body.receiver .settings-panel.at-menu .settings-body,
+  body.receiver .settings-panel:not(.at-menu) .settings-rail { display: none; }
+
+  body.receiver .settings-rail {
+    position: static;
+    max-height: none;
+    padding: 14px 0 32px;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+  body.receiver .settings-find input { height: 46px; font-size: 16px; }
+  body.receiver .settings-hits a { padding: 12px 4px; border-bottom: 1px solid var(--groove); border-radius: 0; font-size: 16px; }
+  body.receiver .settings-hits small { font-size: 13.5px; }
+  body.receiver .nav-group { padding: 22px 2px 8px; font-size: 13px; }
+  body.receiver .nav-list {
+    overflow: hidden;
+    border: 1px solid #000;
+    border-radius: 4px;
+    background: #1a1a1d;
+    box-shadow: 0 1px 0 var(--lip);
+  }
+  body.receiver .nav-list a,
+  body.receiver .nav-list a[aria-current] {
+    min-height: 52px;
+    padding: 0 12px;
+    border: 0;
+    border-bottom: 1px solid var(--groove);
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--body);
+    font-size: 16px;
+    font-weight: 500;
+  }
+  body.receiver .nav-list a:last-child { border-bottom: 0; }
+  body.receiver .nav-list a:focus-visible { outline-offset: -2px; }
+  body.receiver .nav-list a > .icon { display: block; color: #8a8a92; }
+  body.receiver .nav-list .phone-only { display: block; }
+  body.receiver .nav-state { padding-left: 12px; font-size: 13.5px; }
+  body.receiver .nav-list a[aria-current] .nav-state { color: var(--quiet); }
+
+  body.receiver .settings-body { padding: 18px 0 48px; }
+  body.receiver .page-title { font-size: 22px; }
+  body.receiver .field-row:not(.page-head) { padding: 16px 0; }
+  body.receiver .field-label { font-size: 15px; }
+  body.receiver .field-row .help,
+  body.receiver .field-msg,
+  body.receiver .action-result { font-size: 13.5px; }
+  body.receiver .settings-panel .switch { margin-right: 0; }
+  /* The dot's side and colour already say it, and the word would not fit. */
+  body.receiver .settings-panel .switch::after,
+  body.receiver .settings-panel .switch.on::after { content: ""; inset: -9px; padding: 0; transform: none; }
+  body.receiver .settings-panel .field-input { height: 46px; font-size: 16px; }
+  body.receiver .settings-panel .field-input.num { width: 128px; }
+  body.receiver .field-select .icon { top: 15px; }
+  body.receiver .seg span { min-height: 40px; padding: 0 6px; font-size: 14px; }
+  body.receiver .settings-panel .setup-key { min-height: 44px; }
+  body.receiver .setup-link { padding: 6px 0; margin: -6px 0; }
+  body.receiver .tag { height: 44px; font-size: 14px; }
+  body.receiver .tag .x { width: 44px; height: 42px; }
+  body.receiver .tag-add-form .field-input { height: 46px; }
+  body.receiver .localfiles-library-row { grid-template-columns: minmax(0, 1fr) auto; margin-bottom: 14px; }
+  body.receiver .localfiles-library-row [data-localfiles-library-root] { grid-row: 2; grid-column: 1 / -1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.receiver .field-row.hit { animation: none; background: oklch(0.36 0.06 175 / 0.75); }
+  body.receiver .settings-more > summary .icon,
+  body.receiver .settings-panel .switch,
+  body.receiver .settings-panel .switch::before,
+  body.receiver .setup-key { transition: none; }
 }

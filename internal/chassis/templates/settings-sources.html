@@ -1,61 +1,117 @@
 {{- define "settings-sources" -}}
-{{/* Sources tab — the ways media reaches the bridge. Cast targets first
-     (Plex, Jellyfin, DLNA, Spotify, AirPlay push to us), then paste-in (URL, Torrent),
-     then local disk. The Streams catalog adapter lives on its own tab
-     beside the channel providers it feeds.
-
-     Each source is a collapsed card: the header carries its name, its
-     status, and its enable switch, so the pane reads as "what's on" at a
-     glance. Only one card expands at a time (settings-drawer.js). */}}
-<div class="settings-pane single-col" data-pane="sources" role="tabpanel" id="settings-pane-sources" aria-labelledby="settings-tab-sources">
-
-  {{ template "settings-adapter-plex" (adapterPane .Adapters "plex") }}
-
-  {{ template "settings-adapter-jellyfin" (adapterPane .Adapters "jellyfin") }}
-
-  {{ template "settings-adapter-dlna" (adapterPane .Adapters "dlna") }}
-
-  {{ template "settings-adapter-spotify" (adapterPane .Adapters "spotify") }}
-
-  {{ template "settings-adapter-airplay" (adapterPane .Adapters "airplay") }}
-
-  {{ template "settings-adapter-url" (adapterPane .Adapters "url") }}
-
-  {{ template "settings-adapter-torrent" (adapterPane .Adapters "torrent") }}
-
-  {{ template "settings-adapter-localfiles" (adapterPane .Adapters "localfiles") }}
-
-</div>
+{{/* One page per source, in the menu's order (Streams, with its channel
+     providers, has its own file). What a source has beyond the rows named
+     here lands under More by itself (moreRows). */}}
+{{ template "settings-plex" (adapterPane .Adapters "plex") }}
+{{ template "settings-jellyfin" (adapterPane .Adapters "jellyfin") }}
+{{ template "settings-dlna" (adapterPane .Adapters "dlna") }}
+{{ template "settings-spotify" (adapterPane .Adapters "spotify") }}
+{{ template "settings-airplay" (adapterPane .Adapters "airplay") }}
+{{ template "settings-url" (adapterPane .Adapters "url") }}
+{{ template "settings-torrent" (adapterPane .Adapters "torrent") }}
+{{ template "settings-localfiles" (adapterPane .Adapters "localfiles") }}
 {{- end -}}
 
-{{/* source-card-head renders a Sources card header. Args: Title (display
-     name) and Pane (AdapterPaneData). The enable switch is the adapter's
-     own "enabled" field — same name/data-adapter contract the delegated
-     switch handler in settings-drawer.js saves — lifted out of the body so
-     turning a source on or off never needs an expand. Its scope chip
-     follows the field-row rule: hidden when HOT (the untagged default). */}}
-{{- define "source-card-head" -}}
-{{- $p := .Pane -}}
-{{- $en := fieldByKey $p.Fields "enabled" -}}
-<div class="source-head">
-  <button type="button" class="source-toggle" data-source-toggle
-          aria-expanded="false" aria-controls="source-{{ $p.Name }}-body">
-    <span class="source-chev" aria-hidden="true"></span>
-    <span class="source-name">{{ .Title }}</span>
-    {{- with $p.Hint }}
-    <span class="source-status" data-source-status>{{ . }}</span>
-    {{- end }}
-  </button>
-  {{- if $en }}
-  {{- $on := index $p.Values "enabled" }}
-  {{- $scope := adapterScopeWire $en.ApplyScope }}
-  <span class="source-enable">
-    <button class="switch{{ if $on }} on{{ end }}" type="button"
-            name="enabled" data-adapter="{{ $p.Name }}"
-            aria-pressed="{{ if $on }}true{{ else }}false{{ end }}"
-            aria-label="Enable {{ .Title }}"></button>
-    <span class="scope {{ $scope }}">{{ upper $scope }}</span>
-  </span>
-  {{- end }}
-</div>
+{{- define "settings-plex" -}}
+<section class="settings-page" data-page="plex" data-source data-adapter-section="plex" aria-labelledby="page-plex" hidden>
+  {{ template "settings-page-head" (dict "ID" "plex" "Title" "Plex" "Pane" . "Desc" "Cast from any Plex app. The bridge shows up as a player.") }}
+  <div class="settings-section">
+    <h3>Account</h3>
+    <div class="settings-rows">
+      {{ if .Linkable }}{{ template "settings-link-row" (dict "Label" "Plex account" "View" .LinkView) }}{{ end }}
+      {{ adapterRow . "device_name" }}
+    </div>
+  </div>
+  <div class="settings-section">
+    <h3>Playback</h3>
+    <div class="settings-rows">
+      {{ adapterRow . "auto_advance" }}
+      {{ adapterRow . "max_video_bitrate_kbps" }}
+    </div>
+  </div>
+  {{ template "settings-more" (dict "Title" "Server and profile" "Rows" (moreRows .)) }}
+</section>
+{{- end -}}
+
+{{- define "settings-jellyfin" -}}
+<section class="settings-page" data-page="jellyfin" data-source data-adapter-section="jellyfin" aria-labelledby="page-jellyfin" hidden>
+  {{ template "settings-page-head" (dict "ID" "jellyfin" "Title" "Jellyfin" "Pane" . "Desc" "Cast from Jellyfin apps on your server.") }}
+  <div class="settings-section">
+    <h3>Server and account</h3>
+    <div class="settings-rows">
+      {{ adapterRow . "server_url" }}
+      {{ if .Linkable }}{{ template "settings-link-row" (dict "Label" "Jellyfin account" "View" .LinkView) }}{{ end }}
+    </div>
+  </div>
+  <div class="settings-section">
+    <h3>Playback</h3>
+    <div class="settings-rows">
+      {{ adapterRow . "auto_advance" }}
+      {{ adapterRow . "max_video_bitrate_kbps" }}
+      {{ adapterRow . "device_name" }}
+    </div>
+  </div>
+  {{ template "settings-more" (dict "Title" "More" "Rows" (moreRows .)) }}
+</section>
+{{- end -}}
+
+{{- define "settings-dlna" -}}
+<section class="settings-page" data-page="dlna" data-source data-adapter-section="dlna" aria-labelledby="page-dlna" hidden>
+  {{ template "settings-page-head" (dict "ID" "dlna" "Title" "DLNA" "Pane" . "Desc" "Lets any DLNA app on your network play to the CRT. DLNA has no passwords, so anyone on the network can change what plays.") }}
+  <div class="settings-section">
+    <h3>Settings</h3>
+    <div class="settings-rows">
+      {{ adapterRow . "device_name" }}
+      {{ adapterRow . "autoplay_on_set_uri" }}
+      {{ adapterRow . "allow_public_source_urls" }}
+    </div>
+  </div>
+  {{ template "settings-more" (dict "Title" "More" "Rows" (moreRows .)) }}
+</section>
+{{- end -}}
+
+{{- define "settings-spotify" -}}
+<section class="settings-page" data-page="spotify" data-source data-adapter-section="spotify" aria-labelledby="page-spotify" hidden>
+  {{ template "settings-page-head" (dict "ID" "spotify" "Title" "Spotify" "Pane" . "Desc" "A Spotify Connect speaker that drives the visualizer. Needs Spotify Premium.") }}
+  <div class="settings-section">
+    <h3>Settings</h3>
+    <div class="settings-rows">
+      {{ adapterRow . "name" }}
+      {{ adapterRow . "audio_output" }}
+      {{ adapterRow . "bitrate" }}
+      {{ adapterRow . "pause_grace_seconds" }}
+    </div>
+  </div>
+  {{ template "settings-more" (dict "Title" "Port and program path" "Rows" (moreRows .)) }}
+</section>
+{{- end -}}
+
+{{- define "settings-airplay" -}}
+<section class="settings-page" data-page="airplay" data-source data-adapter-section="airplay" aria-labelledby="page-airplay" hidden>
+  {{ template "settings-page-head" (dict "ID" "airplay" "Title" "AirPlay" "Pane" . "Desc" "An AirPlay speaker for iPhone, iPad and Mac that drives the visualizer. Not available on Windows.") }}
+  <div class="settings-section">
+    <h3>Settings</h3>
+    <div class="settings-rows">
+      {{ adapterRow . "name" }}
+      {{ adapterRow . "audio_output" }}
+      {{ adapterRow . "pause_grace_seconds" }}
+    </div>
+  </div>
+  {{ template "settings-more" (dict "Title" "Port and program path" "Rows" (moreRows .)) }}
+</section>
+{{- end -}}
+
+{{- define "settings-torrent" -}}
+<section class="settings-page" data-page="torrent" data-source data-adapter-section="torrent" aria-labelledby="page-torrent" hidden>
+  {{ template "settings-page-head" (dict "ID" "torrent" "Title" "Torrents" "Pane" . "Desc" "Plays magnet links and .torrent files while they download.") }}
+  <div class="settings-section">
+    <h3>Settings</h3>
+    <div class="settings-rows">
+      {{ adapterRow . "traffic_acknowledged" }}
+      {{ adapterRow . "download_dir" }}
+      {{ adapterRow . "keep_completed" }}
+    </div>
+  </div>
+  {{ template "settings-more" (dict "Title" "Limits and timeouts" "Rows" (moreRows .)) }}
+</section>
 {{- end -}}

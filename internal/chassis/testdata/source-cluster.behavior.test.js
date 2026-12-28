@@ -226,12 +226,14 @@ test('AUX joins the lamps and a configured AUX press is left to the start action
   assert.equal(h.flashes.length, 0, 'chassis.js starts capture; no info flash');
 });
 
-test('an unconfigured AUX press flashes NOT CONFIGURED', () => {
+test('an unconfigured AUX press says where to set it, as setup has no AUX page', () => {
   const h = createHarness();
   h.emit('source', { buttons: [{ label: 'AUX', action: 'aux-start', configured: false }] });
   assert.equal(lamp(h, 'aux').classes.has('unavailable'), true);
   lamp(h, 'aux').click();
-  assert.deepEqual(h.flashes[0], ['AUX', 'NOT CONFIGURED', 'PRESS AGAIN FOR SETUP']);
+  assert.deepEqual(h.flashes[0], ['AUX', 'NOT CONFIGURED', 'SET IN CONFIG.TOML']);
+  lamp(h, 'aux').click();
+  assert.deepEqual(h.opened, []);
 });
 
 test('links, torrents and local files light the INPUT lamp', () => {

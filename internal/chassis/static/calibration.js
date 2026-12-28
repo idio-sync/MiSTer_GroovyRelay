@@ -1,4 +1,4 @@
-// calibration.js — CRT picture calibration pad (Settings → Video & Audio).
+// calibration.js — CRT picture calibration pad (Setup, Picture).
 //
 // "Calibrate on CRT" puts a Go-rendered test pattern on the CRT; the pad
 // nudges the draft picture size/position and POSTs each change to
@@ -124,6 +124,8 @@
   const pad = $('[data-calib-pad]');
   const statusEl = $('[data-calib-status]');
   const picture = $('[data-calib-picture]');
+  const preview = $('[data-calib-preview]');
+  const previewBox = $('[data-calib-preview-box]');
   const resumeBtn = $('[data-calib-resume]');
   const saveBtn = $('[data-calib-save]');
   const cancelBtn = $('[data-calib-cancel]');
@@ -183,18 +185,38 @@
     queue.push(draft);
   }
 
+  function drawPicture(el, g) {
+    if (!el) return;
+    const box = pictureBox(g, raster);
+    el.style.setProperty('--calib-left', `${box.left}%`);
+    el.style.setProperty('--calib-top', `${box.top}%`);
+    el.style.setProperty('--calib-width', `${box.width}%`);
+    el.style.setProperty('--calib-height', `${box.height}%`);
+  }
+
+  // The small CRT above the size and position fields shows the saved values.
+  const FIELDS = {
+    hSize: 'video_picture_h_size',
+    vSize: 'video_picture_v_size',
+    hOffset: 'video_picture_h_offset',
+    vOffset: 'video_picture_v_offset',
+  };
+  function drawPreview() {
+    if (!preview) return;
+    const g = {};
+    for (const [k, name] of Object.entries(FIELDS)) {
+      const input = root.querySelector(`input[name="${name}"]`);
+      if (input) g[k] = input.value;
+    }
+    drawPicture(preview, normalize(g));
+  }
+
   function render() {
     for (const input of valueInputs) {
       const key = input.dataset.calibValue;
       if (doc.activeElement !== input) input.value = String(draft[key]);
     }
-    if (picture) {
-      const box = pictureBox(draft, raster);
-      picture.style.setProperty('--calib-left', `${box.left}%`);
-      picture.style.setProperty('--calib-top', `${box.top}%`);
-      picture.style.setProperty('--calib-width', `${box.width}%`);
-      picture.style.setProperty('--calib-height', `${box.height}%`);
-    }
+    drawPicture(picture, draft);
     for (const btn of modeBtns) {
       btn.setAttribute('aria-pressed', btn.dataset.calibMode === mode ? 'true' : 'false');
     }
@@ -215,6 +237,7 @@
     const idleBridge = coreState === 'idle';
     if (pad) pad.hidden = !open;
     if (fields) fields.hidden = open;
+    if (previewBox) previewBox.hidden = open;
     if (startBtn) {
       startBtn.hidden = open;
       startBtn.disabled = !idleBridge || busyAction;
@@ -252,6 +275,7 @@
       const s = settings();
       if (s.markSaved) s.markSaved(input);
     }
+    drawPreview();
   }
 
   function applySnapshot(snap) {
@@ -394,6 +418,8 @@
 
   render();
   setView();
+  drawPreview();
+  if (doc.addEventListener) doc.addEventListener('chassis:settings-saved', drawPreview);
   const events = window.Chassis.events;
   if (events && typeof events.subscribe === 'function') {
     events.subscribe('calibration', onCalibration);

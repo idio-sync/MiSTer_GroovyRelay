@@ -155,7 +155,6 @@ func TestChassisCSS_HistoryEventLogSettingsContracts(t *testing.T) {
 	text := string(src)
 	for _, want := range []string{
 		"/* ---- 12. History + event log ---- */",
-		"/* ---- 13. Settings drawer ---- */",
 		"body.receiver .history-section",
 		"body.receiver .history-row",
 		"body.receiver .history-row .artwork",
@@ -169,16 +168,8 @@ func TestChassisCSS_HistoryEventLogSettingsContracts(t *testing.T) {
 		"body.receiver .event-log-filter",
 		"body.receiver[data-event-filter=\"info\"] .event-log-row:not(.info)",
 		"body.receiver .settings-panel",
-		"body.receiver .settings-panel.open",
 		"body.receiver.settings-open .settings-panel",
-		"body.receiver .settings-tabs",
 		"body.receiver .settings-body",
-		"body.receiver .settings-pane",
-		"body.receiver .settings-pane.active",
-		"body.receiver .settings-pane.single-col.active",
-		"body.receiver .settings-row",
-		"body.receiver .settings-field",
-		"body.receiver .settings-placeholder",
 		"max-height: 0;",
 		"opacity: 0;",
 	} {
@@ -450,12 +441,6 @@ func TestChassisCSS_Task24ResponsiveContainerContracts(t *testing.T) {
 			want:     []string{"display: none;"},
 		},
 		{
-			name:     "900 adjusts settings tabs",
-			atRule:   "@container chassis (max-width: 900px)",
-			selector: "body.receiver .settings-tabs",
-			want:     []string{"overflow-x: auto;"},
-		},
-		{
 			name:     "900 adjusts catalog body",
 			atRule:   "@container chassis (max-width: 900px)",
 			selector: "body.receiver .catalog-body",
@@ -525,12 +510,6 @@ func TestChassisCSS_Task24ResponsiveContainerContracts(t *testing.T) {
 			name:     "600 adjusts catalog body",
 			atRule:   "@container chassis (max-width: 600px)",
 			selector: "body.receiver .catalog-body",
-			want:     []string{"grid-template-columns: 1fr;"},
-		},
-		{
-			name:     "600 adjusts settings rows",
-			atRule:   "@container chassis (max-width: 600px)",
-			selector: "body.receiver .settings-row",
 			want:     []string{"grid-template-columns: 1fr;"},
 		},
 		{
@@ -608,9 +587,7 @@ func TestChassisCSS_SettingsEditableTextAvoidsSegmentFonts(t *testing.T) {
 	for _, sel := range []string{
 		"body.receiver .settings-panel .field-input",
 		"body.receiver .settings-panel .field-input.num",
-		"body.receiver .settings-panel .field-input.path",
 		"body.receiver .action-result",
-		"body.receiver .settings-panel .provider-row .meta .stat",
 	} {
 		rule := cssRuleBlock(t, text, sel)
 		if strings.Contains(rule, "DSEG") {
@@ -618,7 +595,7 @@ func TestChassisCSS_SettingsEditableTextAvoidsSegmentFonts(t *testing.T) {
 		}
 	}
 	base := cssRuleBlock(t, text, "body.receiver .settings-panel .field-input")
-	for _, want := range []string{"'Inter'", "slashed-zero", "'ss02'"} {
+	for _, want := range []string{"'Inter'", "'zero'", "'ss02'"} {
 		if !strings.Contains(base, want) {
 			t.Errorf("settings value field missing %q (legible, disambiguated value face):\n%s", want, base)
 		}

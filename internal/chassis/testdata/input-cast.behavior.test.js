@@ -74,7 +74,7 @@ function createHarness() {
   const fileInput = new FakeElement();
   const localFilesBtn = new FakeElement();
   localFilesBtn.disabled = true;
-  localFilesBtn.title = 'Configure Local Files in Settings';
+  localFilesBtn.title = 'Add folders in Setup, Local files';
   const localFilesDrawer = new FakeElement();
   const localFilesCloseBtn = new FakeElement();
   const localFilesSelect = new FakeElement();

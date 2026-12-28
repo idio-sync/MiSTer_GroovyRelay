@@ -1,132 +1,132 @@
 {{- define "settings-streams" -}}
 {{htmlComment "chassis:settings-streams"}}
-{{/* Streams tab — the channel catalog end to end: which bundled providers
-     are on, how the Streams adapter fetches and refreshes them, and the
-     live-HLS buffer those channels (and live URL casts) play through. */}}
-<div class="settings-pane single-col" data-pane="streams" role="tabpanel" id="settings-pane-streams" aria-labelledby="settings-tab-streams">
-
-  <div class="settings-section wide">
-    <h4>Channel providers <span class="hint">{{ .CatalogPaneProviderCount }} PROVIDERS · {{ .CatalogChannelCount }} CHANNELS</span></h4>
-    {{ range .CatalogProviders }}
-      {{ template "settings-catalog-provider-row" . }}
-    {{ end }}
+{{- $pane := adapterPane .Adapters "streams" }}
+<section class="settings-page" data-page="streams" data-source data-adapter-section="streams" data-channels="{{ .CatalogChannelCount }}" aria-labelledby="page-streams" hidden>
+  {{ template "settings-page-head" (dict "ID" "streams" "Title" "Streams" "Pane" $pane "Desc" "Live channels from built-in providers.") }}
+  {{ if .CatalogProviders }}
+  <div class="settings-section">
+    <h3>Channel providers</h3>
+    <p class="section-intro">Add your own providers from the catalog on the front panel.</p>
+    <div class="settings-rows">
+      {{ range .CatalogProviders }}{{ template "settings-catalog-provider-row" . }}{{ end }}
+    </div>
   </div>
-
-  {{ template "settings-adapter-streams" (adapterPane .Adapters "streams") }}
-
-  {{ template "settings-hls-buffer" . }}
-
-</div>
+  {{ end }}
+  <div class="settings-section">
+    <h3>Channel list</h3>
+    <div class="settings-rows">
+      {{ adapterRow $pane "manifest_url" }}
+      <div class="field-row" data-key="refresh" data-words="manifest">
+        <div class="field-text"><span class="field-label">Refresh the list</span></div>
+        <div class="field-ctl">
+          <button class="setup-key" data-settings-action="streams-refresh" type="button">Refresh now</button>
+          <div class="action-result" id="streams-refresh-result" role="status"></div>
+        </div>
+      </div>
+      {{ adapterRow $pane "youtube_format" }}
+    </div>
+  </div>
+  {{ template "settings-more" (dict "Title" "Limits, trust and refresh times" "Rows" (moreRows $pane)) }}
+</section>
 {{- end -}}
 
 {{- define "settings-catalog-provider-row" -}}
-<div class="provider-row" data-provider="{{ .ID }}">
-  <div class="icon{{ if .BadgeClass }} {{ .BadgeClass }}{{ end }}">{{ .BadgeLabel }}</div>
-  <div class="meta">
-    <div class="name">{{ .DisplayName }}</div>
-    <div class="stat">
-      {{- if .Origin }}{{ .Origin }}{{ end -}}
-      {{- if and .Origin .Kind }} · {{ end -}}
-      {{- if .Kind }}{{ .Kind }}{{ end -}}
-      {{- if and (or .Origin .Kind) .DefaultChannel }} · {{ end -}}
-      {{- if .DefaultChannel }}default: <code>{{ .DefaultChannel }}</code>{{ end -}}
-    </div>
+<div class="field-row is-switch" data-provider="{{ .ID }}" data-key="provider.{{ .ID }}">
+  <div class="field-text"><label class="field-label" for="provider-{{ .ID }}">{{ .DisplayName }}</label>
+    <p class="help">{{ .ChannelCount }} channel{{ if ne .ChannelCount 1 }}s{{ end }}{{ with .Origin }}, {{ . }}{{ end }}</p></div>
+  <div class="field-ctl">
+    <button class="switch{{ if .Enabled }} on{{ end }}"
+            type="button" id="provider-{{ .ID }}"
+            data-catalog-provider="{{ .ID }}"
+            data-catalog-field="enabled"
+            aria-label="Show {{ .DisplayName }}"
+            aria-pressed="{{ .Enabled }}"></button>
+    <div class="field-msg"></div>
   </div>
-  <div class="channel-count">{{ .ChannelCount }} CH</div>
-  <button class="switch{{ if .Enabled }} on{{ end }}"
-          type="button"
-          data-catalog-provider="{{ .ID }}"
-          data-catalog-field="enabled"
-          aria-label="Enable {{ .DisplayName }}"
-          aria-pressed="{{ .Enabled }}"></button>
 </div>
 {{- end -}}
 
 {{- define "settings-hls-buffer" -}}
-<div class="settings-section wide">
-  <h4>Live HLS buffer <span class="hint">shared segment cache</span></h4>
-  <p class="section-intro">Live <code>.m3u8</code> channels and URL casts play through a local segment cache so origin hiccups don't stall the CRT. Defaults suit most networks.</p>
+<section class="settings-page" data-page="buffer" data-words="hls m3u8 cache" aria-labelledby="page-buffer" hidden>
+  {{ template "settings-page-head" (dict "ID" "buffer" "Title" "Live buffer" "Desc" "Stores a few seconds of live channels and links so network hiccups don’t stall the CRT. The defaults suit most networks.") }}
+  <div class="settings-section">
+    <h3>Buffer</h3>
+    <div class="settings-rows">
   {{ field (dict
-    "Name" "hls_enabled" "Type" "switch" "Label" "Enabled"
-    "Help" "Buffer eligible live .m3u8 casts through a local segment cache."
+    "Name" "hls_enabled" "Type" "switch" "Label" "Buffer live streams"
+    "Help" "Applies to live .m3u8 streams."
     "Value" (boolStr .Bridge.HLSBuffer.Enabled)
     "Scope" "recast") }}
-  <div class="field-row" id="direct-stream-hls-buffer-row">
-    <label>Skip for direct-stream providers <span class="help">Toonami Aftermath and similar live feeds bypass the cache. Safer for origins with strict policies.</span></label>
-    <button class="switch{{ if .DirectStreamHLSBufferDisabled }} on{{ end }}"
-            type="button"
-            data-catalog-direct-hls data-stops="own"
-            aria-label="Skip the HLS buffer for direct-stream providers"
-            aria-pressed="{{ .DirectStreamHLSBufferDisabled }}"></button>
-    <span class="scope recast">RECAST</span>
+  <div class="field-row is-switch" id="direct-stream-hls-buffer-row" data-key="direct_hls">
+    <div class="field-text"><label class="field-label" for="direct-hls">Skip for direct streams</label>
+      <p class="help">Toonami Aftermath and similar feeds bypass the buffer. Safer for strict servers.</p></div>
+    <div class="field-ctl">
+      <button class="switch{{ if .DirectStreamHLSBufferDisabled }} on{{ end }}"
+              type="button" id="direct-hls"
+              data-catalog-direct-hls data-stops="own" data-scope="recast"
+              aria-label="Skip the live buffer for direct streams"
+              aria-pressed="{{ .DirectStreamHLSBufferDisabled }}"></button>
+      <div class="field-msg"></div>
+    </div>
+  </div>
+    </div>
   </div>
   <details class="settings-more">
-    <summary>Buffer tuning</summary>
-    <div class="hls-grid">
+    <summary>{{ icon "right" }}Tuning <small>10 settings</small></summary>
+    <div class="settings-rows">
   {{ field (dict
-    "Name" "hls_live_edge_segments" "Type" "number" "Label" "Live edge segments"
-    "Help" "Segments to stay behind the live edge."
+    "Name" "hls_live_edge_segments" "Type" "number" "Label" "Stay behind live by" "Words" "live edge"
     "Value" (itoa .Bridge.HLSBuffer.LiveEdgeSegments)
-    "Scope" "recast" "InputWidth" "90px"
+    "Scope" "recast" "Unit" "segments" "Min" "1" "Max" "12"
     "Error" (errOf .Errors "hls_live_edge_segments")) }}
   {{ field (dict
-    "Name" "hls_start_segments" "Type" "number" "Label" "Start segments"
-    "Help" "Segments to warm before handing the stream to FFmpeg."
+    "Name" "hls_start_segments" "Type" "number" "Label" "Load before starting"
     "Value" (itoa .Bridge.HLSBuffer.StartSegments)
-    "Scope" "recast" "InputWidth" "90px"
+    "Scope" "recast" "Unit" "segments" "Min" "1" "Max" "6"
     "Error" (errOf .Errors "hls_start_segments")) }}
   {{ field (dict
-    "Name" "hls_max_cached_segments" "Type" "number" "Label" "Max cached segments"
-    "Help" "Rolling segment count retained per active cast."
+    "Name" "hls_max_cached_segments" "Type" "number" "Label" "Keep at most"
     "Value" (itoa .Bridge.HLSBuffer.MaxCachedSegments)
-    "Scope" "recast" "InputWidth" "90px"
+    "Scope" "recast" "Unit" "segments" "Min" "2" "Max" "24"
     "Error" (errOf .Errors "hls_max_cached_segments")) }}
   {{ field (dict
-    "Name" "hls_max_cache_bytes" "Type" "number" "Label" "Max cache size"
-    "Help" "Per-session cache ceiling."
+    "Name" "hls_max_cache_bytes" "Type" "number" "Label" "Largest cache"
     "Value" (i64toa .Bridge.HLSBuffer.MaxCacheBytes)
-    "Scope" "recast" "InputWidth" "96px"
-    "BytesUnit" "MB"
+    "Scope" "recast" "BytesUnit" "MB" "Min" "16" "Max" "2048"
     "Error" (errOf .Errors "hls_max_cache_bytes")) }}
   {{ field (dict
-    "Name" "hls_max_playlist_bytes" "Type" "number" "Label" "Max playlist size"
-    "Help" "Maximum playlist response accepted from origin."
-    "Value" (i64toa .Bridge.HLSBuffer.MaxPlaylistBytes)
-    "Scope" "recast" "InputWidth" "96px"
-    "BytesUnit" "KB"
-    "Error" (errOf .Errors "hls_max_playlist_bytes")) }}
-  {{ field (dict
-    "Name" "hls_max_segment_bytes" "Type" "number" "Label" "Max segment size"
-    "Help" "Maximum single-segment response accepted from origin."
+    "Name" "hls_max_segment_bytes" "Type" "number" "Label" "Largest segment"
     "Value" (i64toa .Bridge.HLSBuffer.MaxSegmentBytes)
-    "Scope" "recast" "InputWidth" "96px"
-    "BytesUnit" "MB"
+    "Scope" "recast" "BytesUnit" "MB" "Min" "1" "Max" "512"
     "Error" (errOf .Errors "hls_max_segment_bytes")) }}
   {{ field (dict
-    "Name" "hls_segment_timeout_seconds" "Type" "number" "Label" "Segment timeout (s)"
-    "Help" "HTTP timeout for segment downloads."
+    "Name" "hls_max_playlist_bytes" "Type" "number" "Label" "Largest playlist"
+    "Value" (i64toa .Bridge.HLSBuffer.MaxPlaylistBytes)
+    "Scope" "recast" "BytesUnit" "KB" "Min" "4" "Max" "8192"
+    "Error" (errOf .Errors "hls_max_playlist_bytes")) }}
+  {{ field (dict
+    "Name" "hls_segment_timeout_seconds" "Type" "number" "Label" "Segment timeout"
     "Value" (itoa .Bridge.HLSBuffer.SegmentTimeoutSeconds)
-    "Scope" "recast" "InputWidth" "90px"
+    "Scope" "recast" "Unit" "seconds" "Min" "1" "Max" "60"
     "Error" (errOf .Errors "hls_segment_timeout_seconds")) }}
   {{ field (dict
-    "Name" "hls_playlist_timeout_seconds" "Type" "number" "Label" "Playlist timeout (s)"
-    "Help" "HTTP timeout for playlist refreshes."
+    "Name" "hls_playlist_timeout_seconds" "Type" "number" "Label" "Playlist timeout"
     "Value" (itoa .Bridge.HLSBuffer.PlaylistTimeoutSeconds)
-    "Scope" "recast" "InputWidth" "90px"
+    "Scope" "recast" "Unit" "seconds" "Min" "1" "Max" "60"
     "Error" (errOf .Errors "hls_playlist_timeout_seconds")) }}
   {{ field (dict
-    "Name" "hls_max_variant_height" "Type" "number" "Label" "Max variant height"
-    "Help" "Highest master-playlist variant height eligible for buffering. Helps stay within bandwidth budget."
+    "Name" "hls_max_variant_height" "Type" "number" "Label" "Tallest video"
+    "Help" "Streams above this height aren’t buffered."
     "Value" (itoa .Bridge.HLSBuffer.MaxVariantHeight)
-    "Scope" "recast" "InputWidth" "90px" "Unit" "px"
+    "Scope" "recast" "Unit" "px" "Min" "240" "Max" "2160"
     "Error" (errOf .Errors "hls_max_variant_height")) }}
   {{ field (dict
-    "Name" "hls_stale_cache_reap_hours" "Type" "number" "Label" "Stale cache reap (hr)"
-    "Help" "Age after which abandoned HLS cache directories are removed on startup."
+    "Name" "hls_stale_cache_reap_hours" "Type" "number" "Label" "Clear old cache after"
+    "Help" "Checked when the bridge starts."
     "Value" (itoa .Bridge.HLSBuffer.StaleCacheReapHours)
-    "Scope" "recast" "InputWidth" "90px"
+    "Scope" "recast" "Unit" "hours" "Min" "1" "Max" "168"
     "Error" (errOf .Errors "hls_stale_cache_reap_hours")) }}
     </div>
   </details>
-</div>
+</section>
 {{- end -}}

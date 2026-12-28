@@ -221,7 +221,7 @@
     }
     const available = rows.length > 0;
     localFilesBtn.disabled = !available;
-    localFilesBtn.title = available ? 'Browse Local Files' : 'Configure Local Files in Settings';
+    localFilesBtn.title = available ? 'Browse Local Files' : 'Add folders in Setup, Local files';
     if (!available) closeLocalFilesDrawer();
   }
 

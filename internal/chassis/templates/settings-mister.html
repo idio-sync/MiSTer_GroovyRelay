@@ -1,70 +1,112 @@
 {{- define "settings-mister" -}}
-{{/* MiSTer tab — everything about reaching and driving the MiSTer itself:
-     the Groovy UDP link (with its connectivity probe) and the SSH control
-     path (with Launch core), so "where do I set the MiSTer's IP?" and
-     "why won't the core start?" resolve in one place. */}}
-<div class="settings-pane active" data-pane="mister" role="tabpanel" id="settings-pane-mister" aria-labelledby="settings-tab-mister">
+{{/* Everything about reaching and driving the MiSTer itself, so "where is
+     its address?" and "why won't the core start?" have one answer. */}}
+<section class="settings-page" data-page="mister" aria-labelledby="page-mister">
+  {{ template "settings-page-head" (dict "ID" "mister" "Title" "MiSTer" "Desc" "How the bridge reaches your MiSTer and starts the Groovy core.") }}
 
   <div class="settings-section">
-    <h4>Connection</h4>
+    <h3>Connection</h3>
+    <div class="settings-rows">
     {{ field (dict
-      "Name" "mister_host" "Running" .Running.MiSTer.Host "Type" "text" "Label" "Host"
-      "Help" "IP or hostname of your MiSTer on the LAN."
-      "Value" .Bridge.MiSTer.Host
+      "Name" "mister_host" "Type" "text" "Label" "MiSTer address" "Words" "ip host"
+      "Help" "IP address or hostname on your network."
+      "Value" .Bridge.MiSTer.Host "Running" .Running.MiSTer.Host
       "Scope" "reboot"
       "Error" (errOf .Errors "mister_host")) }}
     {{ field (dict
-      "Name" "mister_port" "Running" (itoa .Running.MiSTer.Port) "Type" "number" "Label" "Port"
-      "Help" "UDP port the MiSTer's Groovy core listens on."
-      "Value" (itoa .Bridge.MiSTer.Port)
-      "Scope" "reboot"
+      "Name" "mister_port" "Type" "number" "Label" "Port"
+      "Help" "UDP port the Groovy core listens on."
+      "Value" (itoa .Bridge.MiSTer.Port) "Running" (itoa .Running.MiSTer.Port)
+      "Scope" "reboot" "Min" "1" "Max" "65535"
       "Error" (errOf .Errors "mister_port")) }}
     {{ field (dict
-      "Name" "mister_source_port" "Running" (itoa .Running.MiSTer.SourcePort) "Type" "number" "Label" "Source port"
-      "Help" "The bridge's own UDP port. Keep it fixed: the MiSTer treats a new port as a new sender."
-      "Value" (itoa .Bridge.MiSTer.SourcePort)
-      "Scope" "reboot"
+      "Name" "mister_source_port" "Type" "number" "Label" "Bridge port" "Words" "source port"
+      "Help" "The bridge sends from this UDP port. Keep it fixed: the MiSTer treats a new port as a new sender."
+      "Value" (itoa .Bridge.MiSTer.SourcePort) "Running" (itoa .Running.MiSTer.SourcePort)
+      "Scope" "reboot" "Min" "1" "Max" "65535"
       "Error" (errOf .Errors "mister_source_port")) }}
     {{ template "settings-action-probe-mister" . }}
+    </div>
   </div>
 
   <div class="settings-section">
-    <h4>Core control</h4>
+    <h3>Core control</h3>
+    <div class="settings-rows">
     {{ field (dict
       "Name" "mister_ssh_user" "Type" "text" "Label" "SSH user"
-      "Help" "MiSTer's stock user is root."
+      "Help" "The MiSTer’s stock user is root."
       "Value" .Bridge.MiSTer.SSHUser
       "Scope" "hot"
       "Error" (errOf .Errors "mister_ssh_user")) }}
     {{ field (dict
       "Name" "mister_ssh_password" "Type" "password" "Label" "SSH password"
-      "Help" "Leave empty to keep the current one. Stored in plain text in config.toml (LAN-only trust model)."
-      "Value" ""
+      "Help" "Leave empty to keep the current one. Stored as plain text in config.toml."
       "Placeholder" (passwordPlaceholder .Bridge.MiSTer.SSHPassword)
-      "SkipEmpty" true
       "Scope" "hot") }}
     {{ template "settings-action-launch-core" . }}
+    </div>
   </div>
 
-</div>
+  <div class="settings-section">
+    <h3>Frame compression</h3>
+    <div class="settings-rows">
+    {{ field (dict
+      "Name" "video_codec" "Type" "select" "Label" "Compression" "Words" "codec bandwidth"
+      "Help" "How each frame is packed for the MiSTer. NLC needs the GroovyNLC core and falls back to LZ4 without it."
+      "Value" .Bridge.Video.EffectiveCodec
+      "Scope" "recast"
+      "Options" (options
+        (dict "Value" "auto" "Label" "Auto (recommended)")
+        (dict "Value" "lz4" "Label" "LZ4")
+        (dict "Value" "raw" "Label" "Raw, uncompressed")
+        (dict "Value" "nlc" "Label" "NLC, GroovyNLC core only"))
+      "Error" (errOf .Errors "video_codec")) }}
+    {{ field (dict
+      "Name" "video_nlc_near" "Type" "select" "Label" "NLC quality" "When" "video_codec=nlc"
+      "Help" "Higher levels use less bandwidth but alter the picture slightly."
+      "Value" (itoa .Bridge.Video.NLCNear)
+      "Scope" "recast"
+      "Options" (options
+        (dict "Value" "0" "Label" "Lossless (0)")
+        (dict "Value" "1" "Label" "Near-lossless 1")
+        (dict "Value" "2" "Label" "Near-lossless 2")
+        (dict "Value" "3" "Label" "Near-lossless 3"))
+      "Error" (errOf .Errors "video_nlc_near")) }}
+    {{ field (dict
+      "Name" "video_nlc_pack" "Type" "select" "Label" "NLC packing" "When" "video_codec=nlc"
+      "Help" "Rice needs a Rice-capable GroovyNLC build."
+      "Value" .Bridge.Video.EffectiveNLCPack
+      "Scope" "recast"
+      "Options" (options
+        (dict "Value" "tiled" "Label" "Tiled (recommended)")
+        (dict "Value" "rice" "Label" "Rice"))
+      "Error" (errOf .Errors "video_nlc_pack")) }}
+    {{ field (dict
+      "Name" "video_delta_lz4_enabled" "Type" "switch" "Label" "Delta-LZ4 (experimental)" "When" "video_codec=auto,lz4"
+      "Help" "Sends only what changed between frames. Can freeze the picture after dropped frames, so leave it off unless you are testing."
+      "Value" (boolStr .Bridge.Video.DeltaLZ4Enabled)
+      "Scope" "recast") }}
+    </div>
+  </div>
+</section>
 {{- end -}}
 
 {{- define "settings-action-probe-mister" -}}
-<div class="field-row action-field">
-  <label>Connectivity <span class="help">Sends one packet and waits up to 1&nbsp;s for the MiSTer's reply, using the address and ports above.</span></label>
-  <div>
-    <button class="action-btn primary" id="probe-mister-btn" type="button">&#9656; Test MiSTer connectivity</button>
-    <div class="action-result" id="probe-mister-result"></div>
+<div class="field-row" data-key="probe" data-words="ping connectivity">
+  <div class="field-text"><span class="field-label">Test the connection</span><p class="help">Sends one packet and waits up to 1&nbsp;second for a reply.</p></div>
+  <div class="field-ctl">
+    <button class="setup-key go" id="probe-mister-btn" type="button">Test connection</button>
+    <div class="action-result" id="probe-mister-result" role="status"></div>
   </div>
 </div>
 {{- end -}}
 
 {{- define "settings-action-launch-core" -}}
-<div class="field-row action-field">
-  <label>Launch GroovyMiSTer <span class="help">Sends <code>load_core /media/fat/_Utility/Groovy_20240928.rbf</code> to <code>/dev/MiSTer_cmd</code> using the credentials above.</span></label>
-  <div>
-    <button class="action-btn primary" id="launch-core-btn" type="button">&#9656; Launch core</button>
-    <div class="action-result" id="launch-core-result"></div>
+<div class="field-row" data-key="launch" data-words="launch groovymister rbf">
+  <div class="field-text"><span class="field-label">Load the Groovy core</span><p class="help">Starts the core over SSH with the login above.</p></div>
+  <div class="field-ctl">
+    <button class="setup-key" id="launch-core-btn" type="button">Load core</button>
+    <div class="action-result" id="launch-core-result" role="status"></div>
   </div>
 </div>
 {{- end -}}

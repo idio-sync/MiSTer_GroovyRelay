@@ -9,54 +9,6 @@ import (
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/adapters"
 )
 
-// The settings drawer follows the WAI-ARIA tabs pattern: one tablist,
-// each tab names a tabpanel via aria-controls, the panel points back via
-// aria-labelledby, and exactly one tab is selected (and in the tab order).
-func TestSettingsDrawer_TabsFollowARIATabsPattern(t *testing.T) {
-	t.Parallel()
-	s := renderDrawer(t, SettingsData{Errors: map[string]string{}})
-
-	if got := strings.Count(s, `role="tablist"`); got != 1 {
-		t.Fatalf("role=tablist count = %d, want 1", got)
-	}
-	tabRe := regexp.MustCompile(`<button class="settings-tab[^"]*" data-tab="([a-z]+)"[^>]*>`)
-	tabs := tabRe.FindAllStringSubmatch(s, -1)
-	if len(tabs) != 5 {
-		t.Fatalf("found %d settings tabs, want 5", len(tabs))
-	}
-	selected := 0
-	for _, m := range tabs {
-		tag, id := m[0], m[1]
-		for _, want := range []string{
-			`role="tab"`,
-			`id="settings-tab-` + id + `"`,
-			`aria-controls="settings-pane-` + id + `"`,
-		} {
-			if !strings.Contains(tag, want) {
-				t.Errorf("tab %q missing %s: %s", id, want, tag)
-			}
-		}
-		if strings.Contains(tag, `aria-selected="true"`) {
-			selected++
-			if strings.Contains(tag, `tabindex="-1"`) {
-				t.Errorf("selected tab %q must stay in the tab order: %s", id, tag)
-			}
-		} else if !strings.Contains(tag, `tabindex="-1"`) {
-			t.Errorf("unselected tab %q should use roving tabindex=-1: %s", id, tag)
-		}
-		panel := `role="tabpanel" id="settings-pane-` + id + `" aria-labelledby="settings-tab-` + id + `"`
-		if !strings.Contains(s, panel) {
-			t.Errorf("missing tabpanel for %q (%s)", id, panel)
-		}
-	}
-	if selected != 1 {
-		t.Errorf("selected tabs = %d, want exactly 1", selected)
-	}
-	if strings.Contains(s, `class="settings-legend" aria-hidden`) {
-		t.Error("scope legend must stay readable to assistive tech")
-	}
-}
-
 func TestTransport_GearAnnouncesSettingsDrawerState(t *testing.T) {
 	t.Parallel()
 	tmpl := parseTemplatesForTest(t)
@@ -71,7 +23,7 @@ func TestTransport_GearAnnouncesSettingsDrawerState(t *testing.T) {
 		}
 	}
 	drawer := renderDrawer(t, SettingsData{Errors: map[string]string{}})
-	if !strings.Contains(drawer, `class="settings-panel" id="settings-panel"`) {
+	if !strings.Contains(drawer, `id="settings-panel"`) {
 		t.Error("settings panel must carry the id the gear's aria-controls names")
 	}
 }
@@ -94,9 +46,9 @@ func TestSettingsURLHostEditor_UsesButtonsAndInlineAdd(t *testing.T) {
 	s := renderDrawer(t, data)
 	for _, want := range []string{
 		`<button type="button" class="x" data-remove-host="youtube.com" aria-label="Remove youtube.com">`,
-		`<button type="button" class="tag add" data-add-host>`,
+		`<button type="button" class="setup-key small" data-add-host>`,
 		`data-host-add-input`,
-		`aria-label="New yt-dlp host"`,
+		`aria-label="New site"`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("host editor missing %q", want)
@@ -131,9 +83,9 @@ func TestSettingsSwitches_HaveAccessibleNames(t *testing.T) {
 	}
 	s := renderDrawer(t, data)
 	for _, want := range []string{
-		`aria-label="Enable MTV Rewind"`,
-		`aria-label="Skip the HLS buffer for direct-stream providers"`,
-		`aria-label="Enable DLNA"`,
+		`aria-label="Show MTV Rewind"`,
+		`aria-label="Skip the live buffer for direct streams"`,
+		`aria-label="Turn on DLNA"`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("switch missing accessible name %q", want)
@@ -157,18 +109,6 @@ func TestSettingsLabel_SentenceCaseWithUnits(t *testing.T) {
 	} {
 		if got := settingsLabel(in); got != want {
 			t.Errorf("settingsLabel(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-func TestAdapterBytesUnit(t *testing.T) {
-	t.Parallel()
-	if got := adapterBytesUnit("max_cache_bytes"); got != "GB" {
-		t.Errorf("torrent cache unit = %q, want GB", got)
-	}
-	for _, k := range []string{"max_manifest_bytes", "max_catalog_bytes"} {
-		if got := adapterBytesUnit(k); got != "MB" {
-			t.Errorf("%s unit = %q, want MB", k, got)
 		}
 	}
 }

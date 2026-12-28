@@ -95,7 +95,6 @@ func TestChassisCSS_CaptionsUseTheCaptionInk(t *testing.T) {
 		"body.receiver .tr-vu .vu-phase .scale",
 		"body.receiver .vfd .vfd-queue-memory",
 		"body.receiver .catalog-rail-group .count",
-		"body.receiver .action-btn.ghost",
 	} {
 		if rule := cssRuleBlock(t, css, sel); !strings.Contains(rule, "color: var(--vfd-caption);") {
 			t.Errorf("%q must use --vfd-caption: %s", sel, rule)
@@ -227,7 +226,7 @@ func TestChassisCSS_RedIsReservedForOnAirAndFaults(t *testing.T) {
 	for _, sel := range []string{
 		"body.receiver .cast-btn",
 		"body.receiver .cast-btn[disabled],\nbody.receiver .cast-btn.disabled",
-		"body.receiver .scope.reboot",
+		"body.receiver .field-msg > .field-wait",
 		"body.receiver .settings-restart",
 		"body.receiver .settings-restart .restart-lamp",
 		"body.receiver .catalog-tile.live .meta::before,\nbody.receiver .ch-card.live .meta::before",
@@ -246,31 +245,6 @@ func TestChassisCSS_NeutralsAreCoolNotBrown(t *testing.T) {
 	found := warm.FindAllString(readChassisCSS(t), -1)
 	if len(found) > 0 {
 		t.Errorf("%d warm neutrals remain, first: %s", len(found), found[0])
-	}
-}
-
-func TestSettingsRows_TagsShareOneFixedColumn(t *testing.T) {
-	t.Parallel()
-	css := readChassisCSS(t)
-	for _, sel := range []string{
-		"body.receiver .field-row",
-		"body.receiver .field-row:has(> .row-end)",
-		"body.receiver .hls-grid .field-row",
-	} {
-		if rule := cssRuleBlock(t, css, sel); !strings.Contains(rule, " var(--tag-col);") {
-			t.Errorf("%q must end in the shared tag column: %s", sel, rule)
-		}
-	}
-	if rule := cssRuleBlock(t, css, "body.receiver .field-row > .scope"); !strings.Contains(rule, "grid-column: -2;") {
-		t.Errorf("tags must sit in the last column: %s", rule)
-	}
-	// A long help text makes the row tall; the unit stays level with its field.
-	if rule := cssRuleBlock(t, css, "body.receiver .field-row:has(> .row-end) > .row-end"); !strings.Contains(rule, "align-self: start;") {
-		t.Errorf("units must align with the top of their field: %s", rule)
-	}
-	row := string(fieldHelper(map[string]any{"Name": "n", "Type": "number", "Label": "L", "Value": "1", "Unit": "MB", "Scope": "recast"}))
-	if !strings.Contains(row, `<span class="field-unit">MB</span></span><span class="scope recast">`) {
-		t.Errorf("a row with a unit must keep its tag outside .row-end: %s", row)
 	}
 }
 

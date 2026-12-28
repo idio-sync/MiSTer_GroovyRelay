@@ -136,6 +136,7 @@
     aux: 'PRESS TO START CAPTURE',
   };
   const SETUP_HINT = 'PRESS AGAIN FOR SETUP';
+  const AUX_HINT = 'SET IN CONFIG.TOML'; // AUX has no setup page
   let armedID = '';
   let armTimer = null;
 
@@ -150,17 +151,19 @@
   function inputInfo(el) {
     const id = el.getAttribute('data-source-id') || '';
     const label = lampLabel(el);
+    const setup = id !== 'aux';
+    const hint = setup ? SETUP_HINT : AUX_HINT;
     if (el.classList.contains('issue')) {
       const detail = (el.dataset.lastError || 'CHECK SETUP').toUpperCase();
-      return { lines: [label, `ISSUE: ${detail}`, SETUP_HINT], setup: true };
+      return { lines: [label, `ISSUE: ${detail}`, hint], setup };
     }
     if (el.classList.contains('casting')) {
       return { lines: [label, 'ON AIR', ''], setup: false };
     }
     if (el.classList.contains('configured-idle')) {
-      return { lines: [label, `READY · ${HINTS[id] || 'CAST FROM ITS APP'}`, SETUP_HINT], setup: true };
+      return { lines: [label, `READY · ${HINTS[id] || 'CAST FROM ITS APP'}`, hint], setup };
     }
-    return { lines: [label, 'NOT CONFIGURED', SETUP_HINT], setup: true };
+    return { lines: [label, 'NOT CONFIGURED', hint], setup };
   }
 
   function openSetup(id) {

@@ -1,54 +1,101 @@
 {{- define "settings-drawer" -}}
 {{htmlComment "chassis:settings-drawer"}}
-<div class="settings-panel" id="settings-panel" data-boot="{{ .BootStamp }}">
-  <div class="settings-tabs">
-    {{/* WAI-ARIA tabs: roving tabindex, arrow keys move between tabs
-         (settings-drawer.js). Close sits outside the tablist. */}}
-    <div class="settings-tablist" role="tablist" aria-label="Settings sections">
-      <button class="settings-tab active" data-tab="mister" type="button" role="tab" id="settings-tab-mister" aria-controls="settings-pane-mister" aria-selected="true">MiSTer</button>
-      <button class="settings-tab" data-tab="av" type="button" role="tab" id="settings-tab-av" aria-controls="settings-pane-av" aria-selected="false" tabindex="-1">Video &amp; Audio</button>
-      <button class="settings-tab" data-tab="sources" type="button" role="tab" id="settings-tab-sources" aria-controls="settings-pane-sources" aria-selected="false" tabindex="-1">Sources <span class="badge">{{ .SourceAdapterCount }}</span></button>
-      <button class="settings-tab" data-tab="streams" type="button" role="tab" id="settings-tab-streams" aria-controls="settings-pane-streams" aria-selected="false" tabindex="-1">Streams <span class="badge">{{ if .CatalogProviders }}{{ .CatalogPaneProviderCount }}{{ else }}{{ .CatalogProviderCount }}{{ end }}</span></button>
-      <button class="settings-tab" data-tab="system" type="button" role="tab" id="settings-tab-system" aria-controls="settings-pane-system" aria-selected="false" tabindex="-1">System</button>
-    </div>
-    <span class="settings-spacer"></span>
-    <button class="settings-close" id="settings-close" type="button"><span aria-hidden="true">⏏</span> Close</button>
+{{/* The setup screen. It takes the front panel's place while
+     body.settings-open is set: menu on the left, one page on the right. On a
+     phone the menu is a screen of its own and pages open on top of it.
+     settings-nav.js moves between pages (#setup/plex); settings-drawer.js
+     saves. */}}
+<main class="settings-panel at-menu" id="settings-panel" data-boot="{{ .BootStamp }}" aria-label="Setup">
+  <div class="settings-topbar">
+    <a class="setup-key back" href="#setup" data-settings-back hidden>{{ icon "back" }}Setup</a>
+    <span class="settings-topbar-title" data-settings-title tabindex="-1">Setup</span>
+    <button class="setup-key" type="button" data-settings-done>Done</button>
+  </div>
+  <div class="settings-strip">
+    <div class="settings-glass"><span>Setup</span><span class="settings-now" data-settings-now>Nothing playing</span></div>
+    <button class="setup-key" type="button" data-settings-done>Done</button>
   </div>
 
-  <div class="settings-legend">
-    <span class="legend-label">When changes apply</span>
-    <span class="legend-item"><span class="legend-untagged">No tag</span> live now</span>
-    <span class="legend-item"><span class="scope next">NEXT</span> next cast</span>
-    <span class="legend-item"><span class="scope recast">RECAST</span> stops playback, asks first</span>
-    <span class="legend-item"><span class="scope reboot">REBOOT</span> restart bridge</span>
+  <div class="settings-restart" id="settings-restart" hidden>
+    <span class="restart-lamp" aria-hidden="true"></span>
+    <p class="restart-text">Restart the bridge to finish: <span id="settings-restart-list"></span></p>
+    <details class="restart-how">
+      <summary>How to restart</summary>
+      <p>Docker: <code>docker restart mister-groovy-relay</code>. Otherwise, quit the bridge and start it again. Then reload this page.</p>
+    </details>
   </div>
+  <div class="sr-only" id="settings-announce" role="status" aria-live="polite"></div>
 
-  <div class="settings-body">
-    {{/* Status stack rides sticky at the top of the scrolling body (not as
-         extra panel grid rows, which would push .settings-body out of its
-         minmax(0, 1fr) track and break scrolling while a message shows). */}}
-    <div class="settings-status-stack">
-      <div class="settings-restart" id="settings-restart" hidden>
-        <span class="restart-lamp" aria-hidden="true"></span>
-        <p class="restart-text"><strong>Restart the bridge to apply:</strong> <span id="settings-restart-list"></span><span class="restart-how">Changes are saved to config.toml; restart the container or service to load them.</span></p>
+  <div class="settings-cols">
+    <nav class="settings-rail" aria-label="Setup pages">
+      <div class="settings-find">
+        {{ icon "find" }}
+        <input type="search" id="settings-find" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off" spellcheck="false">
       </div>
+      <div class="settings-hits" id="settings-hits" hidden></div>
+      <div id="settings-nav">
+        <h3 class="nav-group">Output</h3>
+        <div class="nav-list">
+          {{ template "settings-nav-item" (dict "ID" "mister" "Name" "MiSTer") }}
+          {{ template "settings-nav-item" (dict "ID" "picture" "Name" "Picture") }}
+          {{ template "settings-nav-item" (dict "ID" "sound" "Name" "Sound") }}
+        </div>
+        <h3 class="nav-group">Sources</h3>
+        <div class="nav-list">
+          {{ template "settings-nav-item" (dict "ID" "streams" "Name" "Streams" "Lamp" true) }}
+          {{ template "settings-nav-item" (dict "ID" "plex" "Name" "Plex" "Lamp" true) }}
+          {{ template "settings-nav-item" (dict "ID" "jellyfin" "Name" "Jellyfin" "Lamp" true) }}
+          {{ template "settings-nav-item" (dict "ID" "dlna" "Name" "DLNA" "Lamp" true) }}
+          {{ template "settings-nav-item" (dict "ID" "spotify" "Name" "Spotify" "Lamp" true) }}
+          {{ template "settings-nav-item" (dict "ID" "airplay" "Name" "AirPlay" "Lamp" true) }}
+          {{ template "settings-nav-item" (dict "ID" "url" "Name" "Web links" "Lamp" true) }}
+          {{ template "settings-nav-item" (dict "ID" "torrent" "Name" "Torrents" "Lamp" true) }}
+          {{ template "settings-nav-item" (dict "ID" "localfiles" "Name" "Local files" "Lamp" true) }}
+        </div>
+        <h3 class="nav-group">Bridge</h3>
+        <div class="nav-list">
+          {{ template "settings-nav-item" (dict "ID" "buffer" "Name" "Live buffer") }}
+          {{ template "settings-nav-item" (dict "ID" "system" "Name" "System") }}
+        </div>
+      </div>
+    </nav>
+    <div class="settings-body">
+      {{ template "settings-mister" . }}
+      {{ template "settings-av" . }}
+      {{ template "settings-streams" . }}
+      {{ template "settings-sources" . }}
+      {{ template "settings-hls-buffer" . }}
+      {{ template "settings-system" . }}
       <div class="settings-notice" id="settings-notice" role="status" aria-live="polite" hidden></div>
     </div>
-    <div class="sr-only" id="settings-announce" role="status" aria-live="polite"></div>
-    {{ template "settings-mister" . }}
-    {{ template "settings-av" . }}
-    {{ template "settings-sources" . }}
-    {{ template "settings-streams" . }}
-    {{ template "settings-system" . }}
   </div>
+</main>
+{{- end -}}
+
+{{- define "settings-nav-item" -}}
+<a href="#setup/{{ .ID }}" data-nav="{{ .ID }}">{{ if .Lamp }}<i class="nav-lamp"></i>{{ end }}<span class="nav-name">{{ .Name }}</span><span class="nav-state{{ if not .Lamp }} phone-only{{ end }}"></span>{{ icon "right" }}</a>
+{{- end -}}
+
+{{/* A page heading. Pane is set for a source, whose on/off switch lives here:
+     it is the adapter's own "enabled" field. */}}
+{{- define "settings-page-head" -}}
+<div class="page-head field-row" data-key="enabled">
+  <h2 class="page-title" id="page-{{ .ID }}" tabindex="-1">{{ .Title }}</h2>
+  <p class="page-desc">{{ .Desc }}</p>
+  {{- if .Pane }}{{ $pane := .Pane }}{{ with fieldByKey $pane.Fields "enabled" }}{{ $on := index $pane.Values "enabled" }}
+  <button class="switch{{ if $on }} on{{ end }}" type="button" name="enabled" id="fld-{{ $pane.Name }}-enabled"
+          data-adapter="{{ $pane.Name }}"{{ with enableStops $pane }} data-stops="{{ . }}"{{ end }}
+          aria-pressed="{{ if $on }}true{{ else }}false{{ end }}" aria-label="Turn on {{ $.Title }}"></button>
+  {{- end }}{{ end }}
+  <div class="field-msg"></div>
 </div>
 {{- end -}}
 
-{{- define "settings-stub" -}}
-<div class="settings-pane" data-pane="{{ .ID }}">
-  <div class="settings-section wide">
-    <h4>{{ .Title }} <span class="hint">pending</span></h4>
-    <div class="action-result shown">▸ Spec {{ .Spec }} — implementation in progress</div>
-  </div>
-</div>
+{{- define "settings-more" -}}
+{{- if .Rows }}
+<details class="settings-more">
+  <summary>{{ icon "right" }}{{ .Title }} <small>{{ len .Rows }} setting{{ if ne (len .Rows) 1 }}s{{ end }}</small></summary>
+  <div class="settings-rows">{{ range .Rows }}{{ . }}{{ end }}</div>
+</details>
+{{- end }}
 {{- end -}}
