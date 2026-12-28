@@ -3599,10 +3599,11 @@ body.receiver .preset-header .title {
 }
 
 body.receiver .preset-header .count {
-  font: 700 10px 'DSEG7-Classic', monospace;
+  font: 700 10px 'DSEG14-Classic', monospace;
   color: var(--vfd);
   text-shadow: 0 0 3px var(--vfd-glow-soft);
   letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 body.receiver .browse-btn {
@@ -5095,8 +5096,10 @@ body.receiver .source-cluster .lamp.issue .state {
 
 @container chassis (max-width: 600px) {
   body.receiver .source-cluster .lamp {
-    min-height: 64px;
-    grid-template-rows: 29px minmax(0, 1fr);
+    min-height: 70px;
+    /* Lamp, name, status: the last row is kept free so a cast starting
+       does not move the page. */
+    grid-template-rows: 28px 13px 11px;
     gap: 2px;
     padding: 8px 6px 6px;
   }
@@ -5123,10 +5126,6 @@ body.receiver .source-cluster .lamp.issue .state {
   body.receiver .source-cluster .lamp.casting .state,
   body.receiver .source-cluster .lamp.issue .state {
     display: block;
-    position: absolute;
-    right: 4px;
-    bottom: 3px;
-    font-size: 9px;
     letter-spacing: 0.08em;
   }
 }
@@ -5876,9 +5875,14 @@ body.receiver .ch-card .meta span:first-child {
 }
 
 body.receiver .ch-card .meta .mode {
-  flex: 0 1 auto;
-  max-width: 50%;
+  flex: 0 0 auto;
+  max-width: 100%;
   color: #8a8a8e;
+}
+
+/* Play order means nothing on a live channel. */
+body.receiver .ch-card.live .meta .mode {
+  display: none;
 }
 
 body.receiver .ch-card .star {

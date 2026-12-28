@@ -201,12 +201,13 @@ func TestIdleSnapshot_AllFieldsPopulated(t *testing.T) {
 		BrandName: "GROOVY · RELAY",
 		State:     StateIdle,
 		LocalFilesStatusLED: StatusLEDData{
-			Label:     "LF",
+			Label:     "FILES",
 			AriaLabel: "Local Files adapter not registered",
 			Title:     "Local Files adapter not registered",
 		},
 		VFD: VFDData{
 			State:        string(StateIdle),
+			Legends:      "text",
 			Primary:      "STANDBY",
 			Secondary:    "PASTE URL TO CAST",
 			QueueCurrent: 0,
@@ -222,6 +223,7 @@ func TestIdleSnapshot_AllFieldsPopulated(t *testing.T) {
 				{Label: "DLNA"},
 				{Label: "SPOTIFY"},
 				{Label: "AIRPLAY"},
+				{Label: "INPUT"},
 				{Label: "AUX", Active: false, Lit: false, Action: SourceActionAUXStart},
 			},
 		},
@@ -297,8 +299,8 @@ func TestIdleSnapshot_AllFieldsPopulated(t *testing.T) {
 			CastEnabled:      false,
 		},
 		Presets: PresetsData{
-			ModeLabel: "Memory · 0 / 12 slots",
-			Count:     "★ 0",
+			ModeLabel: "Memory",
+			Count:     "★ 0 / 12",
 			Slots: func() [12]PresetSlot {
 				var s [12]PresetSlot
 				for i := range s {
@@ -1020,7 +1022,6 @@ func TestHandleIndex_RendersStableTemplateHooks(t *testing.T) {
 		`<span class="lbl">LINK</span>`,
 		`<span class="lbl">ON&nbsp;AIR</span>`,
 		`<span class="lbl">CAST</span>`,
-		`<span class="lbl">REC</span>`,
 		`<span class="lbl">EQ</span>`,
 		`class="load-core-btn loaded"`,
 		`<span class="label-text">&#9656; Load core</span>`,
@@ -1054,7 +1055,7 @@ func TestHandleIndex_RendersStableTemplateHooks(t *testing.T) {
 	}
 }
 
-func TestIdleSnapshotRendersFiveSourceButtonsIncludingAUX(t *testing.T) {
+func TestIdleSnapshotRendersEverySourceButtonIncludingAUX(t *testing.T) {
 	t.Parallel()
 	fixedNow := time.Date(2026, 5, 21, 22, 47, 0, 0, time.UTC)
 	cfg := nonZeroConfig()
@@ -1069,7 +1070,7 @@ func TestIdleSnapshotRendersFiveSourceButtonsIncludingAUX(t *testing.T) {
 	for _, button := range got.Source.Buttons {
 		labels = append(labels, button.Label)
 	}
-	want := []string{"STREAMS", "PLEX", "JELLYFIN", "DLNA", "SPOTIFY", "AIRPLAY", "AUX"}
+	want := []string{"STREAMS", "PLEX", "JELLYFIN", "DLNA", "SPOTIFY", "AIRPLAY", "INPUT", "AUX"}
 	if !reflect.DeepEqual(labels, want) {
 		t.Fatalf("source labels = %#v, want %#v", labels, want)
 	}
@@ -1885,6 +1886,7 @@ func TestSnapshotFromSession_NoProviderKeepsReadOnlyStateAndTime(t *testing.T) {
 		OffsetMS:        90000,
 		DurationMS:      300000,
 		ActionsEnabled:  ActionsEnabled{},
+		Source:          "input",
 		AdapterRef:      "url:abc",
 		Generation:      4,
 		OutputVolume:    0,
@@ -2697,8 +2699,8 @@ func TestIdleSnapshot_PresetsAreSlotNumberedEvenWhenEmpty(t *testing.T) {
 			t.Errorf("Slots[%d].Filled = true with nil PresetViewer, want false", i)
 		}
 	}
-	if data.Presets.ModeLabel != "Memory · 0 / 12 slots" {
-		t.Errorf("ModeLabel = %q, want %q", data.Presets.ModeLabel, "Memory · 0 / 12 slots")
+	if data.Presets.ModeLabel != "Memory" {
+		t.Errorf("ModeLabel = %q, want %q", data.Presets.ModeLabel, "Memory")
 	}
 }
 
@@ -2727,11 +2729,11 @@ func TestIdleSnapshot_PresetsHydratedWhenViewerWired(t *testing.T) {
 	if data.Presets.Slots[1].Slot != 2 {
 		t.Errorf("slot 2 Slot = %d, want 2 (numbered even when empty)", data.Presets.Slots[1].Slot)
 	}
-	if data.Presets.ModeLabel != "Memory · drag to reorder · 1 / 12" {
-		t.Errorf("ModeLabel = %q, want %q", data.Presets.ModeLabel, "Memory · drag to reorder · 1 / 12")
+	if data.Presets.ModeLabel != "Memory · drag to reorder" {
+		t.Errorf("ModeLabel = %q, want %q", data.Presets.ModeLabel, "Memory · drag to reorder")
 	}
-	if data.Presets.Count != "★ 1" {
-		t.Errorf("Count = %q, want %q", data.Presets.Count, "★ 1")
+	if data.Presets.Count != "★ 1 / 12" {
+		t.Errorf("Count = %q, want %q", data.Presets.Count, "★ 1 / 12")
 	}
 }
 
@@ -2798,7 +2800,7 @@ func TestPresetBankTemplate_RendersDataAttributes(t *testing.T) {
 	data := PresetsData{Slots: [12]PresetSlot{
 		{Slot: 1, Filled: true, Title: "First Day on MTV", Subtitle: "MTV REWIND", BadgeClass: "mtv", ProviderID: "mtv-rewind", ChannelID: "1stday"},
 		{Slot: 11, Filled: true, Title: "Toonami East", Subtitle: "TOONAMI", BadgeClass: "toonami", ProviderID: "toonami-aftermath", ChannelID: "east", Live: true},
-	}, ModeLabel: "Memory · 12 / 12 slots", Count: "★ 12"}
+	}, ModeLabel: "Memory · drag to reorder", Count: "★ 12 / 12"}
 	var buf bytes.Buffer
 	if err := tmpl.ExecuteTemplate(&buf, "preset-bank", data); err != nil {
 		t.Fatalf("ExecuteTemplate: %v", err)
@@ -5553,7 +5555,7 @@ func TestRender_StatusBarShowsLocalFilesAdapterLED(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	lf := regexp.MustCompile(`(?s)<span class="led on green"[^>]*data-localfiles-led[^>]*>.*?<span class="lbl">LF</span>`).FindString(body)
+	lf := regexp.MustCompile(`(?s)<span class="led on green"[^>]*data-localfiles-led[^>]*>.*?<span class="lbl">FILES</span>`).FindString(body)
 	if lf == "" {
 		t.Fatalf("Local Files status LED missing or not green/running: %s", excerpt(body, "data-localfiles-led"))
 	}

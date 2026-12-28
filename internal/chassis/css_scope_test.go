@@ -272,11 +272,11 @@ func TestChassisCSS_CatalogCardMetaTextStaysInsideTile(t *testing.T) {
 	}
 	modeRule := cssRuleBlock(t, text[lastModeIdx:], "body.receiver .ch-card .meta .mode")
 	for _, want := range []string{
-		"flex: 0 1 auto;",
-		"max-width: 50%;",
+		"flex: 0 0 auto;",
+		"max-width: 100%;",
 	} {
 		if !strings.Contains(modeRule, want) {
-			t.Fatalf("catalog card mode text must shrink before escaping, missing %q: %s", want, modeRule)
+			t.Fatalf("catalog card mode must print in full and let the id shorten, missing %q: %s", want, modeRule)
 		}
 	}
 }
@@ -747,8 +747,8 @@ func TestChassisCSS_DenseResponsivePassContracts(t *testing.T) {
 
 	sourceLamp600 := cssRuleBlockInAtRules(t, text, "@container chassis (max-width: 600px)", "body.receiver .source-cluster .lamp")
 	for _, want := range []string{
-		"min-height: 64px;",
-		"grid-template-rows: 29px minmax(0, 1fr);",
+		"min-height: 70px;",
+		"grid-template-rows: 28px 13px 11px;",
 	} {
 		if !strings.Contains(sourceLamp600, want) {
 			t.Fatalf("phone source lamps should become compact indicators, missing %q: %s", want, sourceLamp600)

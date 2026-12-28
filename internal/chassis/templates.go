@@ -66,6 +66,7 @@ var templateFuncs = template.FuncMap{
 		return template.HTML("<!-- " + s + " -->")
 	},
 	"list":                    func(args ...string) []string { return args },
+	"fields":                  strings.Fields,
 	"options":                 optionsHelper,
 	"until":                   func(n int) []struct{} { return make([]struct{}, n) },
 	"volumeAngle":             volumeAngle,

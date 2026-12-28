@@ -69,6 +69,9 @@ type VFDData struct {
 	QueueTotal   int
 	SystemTime   string
 	Uptime       string
+	// Legends lists the lit words above the rows, space-separated:
+	// title, artist, album, date, index, or text for a bridge message.
+	Legends string
 }
 
 const (
@@ -920,6 +923,7 @@ func idleSnapshot(cfg Config, now time.Time) ReceiverPageData {
 		VFD: VFDData{
 			State:        string(StateIdle),
 			Primary:      "STANDBY",
+			Legends:      vfdLegendText,
 			QueueCurrent: 0,
 			QueueTotal:   0,
 			SystemTime:   fmt.Sprintf("%02d:%02d", now.Hour(), now.Minute()),
@@ -933,6 +937,7 @@ func idleSnapshot(cfg Config, now time.Time) ReceiverPageData {
 				{Label: "DLNA"},
 				{Label: "SPOTIFY"},
 				{Label: "AIRPLAY"},
+				{Label: "INPUT"}, // links, torrents and local files: the INPUT row
 				{Label: "AUX", Action: SourceActionAUXStart},
 			},
 		},
@@ -1041,7 +1046,7 @@ func countLabel(n int, noun string) string {
 
 func localFilesStatusLED(reg *adapters.Registry) StatusLEDData {
 	led := StatusLEDData{
-		Label:     "LF",
+		Label:     "FILES",
 		AriaLabel: "Local Files adapter not registered",
 		Title:     "Local Files adapter not registered",
 	}
@@ -1135,8 +1140,8 @@ func buildPresetsData(viewer adapters.PresetViewer, activeProviderID, activeChan
 		data.Slots[i] = PresetSlot{Slot: i + 1}
 	}
 	if viewer == nil {
-		data.ModeLabel = "Memory · 0 / 12 slots"
-		data.Count = "★ 0"
+		data.ModeLabel = "Memory"
+		data.Count = "★ 0 / 12"
 		return data
 	}
 	entries := viewer.Presets()
@@ -1159,8 +1164,11 @@ func buildPresetsData(viewer adapters.PresetViewer, activeProviderID, activeChan
 		}
 		data.Slots[i] = slot
 	}
-	data.ModeLabel = fmt.Sprintf("Memory · drag to reorder · %d / 12", filled)
-	data.Count = fmt.Sprintf("★ %d", filled)
+	data.ModeLabel = "Memory · drag to reorder"
+	if filled == 0 {
+		data.ModeLabel = "Memory"
+	}
+	data.Count = fmt.Sprintf("★ %d / 12", filled)
 	return data
 }
 
@@ -1192,18 +1200,19 @@ func parseAdapterRefSource(ref string) string {
 	if colon <= 0 {
 		return ""
 	}
-	switch ref[:colon] {
-	case "streams", "plex", "jellyfin", "dlna", "spotify", "airplay":
-		return ref[:colon]
-	}
-	return ""
+	return normalizeSourceID(ref[:colon])
 }
 
+// normalizeSourceID maps a session source or adapter name to the lamp that
+// stands for it, or "" when none does. Links, torrents and local files are
+// all started from the INPUT row and share its lamp.
 func normalizeSourceID(source string) string {
 	id := strings.ToLower(strings.TrimSpace(source))
 	switch id {
 	case "streams", "plex", "jellyfin", "dlna", "spotify", "airplay":
 		return id
+	case "url", "torrent", "localfiles":
+		return "input"
 	}
 	return ""
 }
@@ -1227,6 +1236,7 @@ func applySourceLampState(base *ReceiverPageData, viewers []adapters.SourceAvail
 	}
 	castingSource := activeSourceID(source, adapterRef)
 	configured := map[string]bool{}
+	ready := map[string]bool{}
 	issues := map[string]adapters.Status{}
 	for _, v := range viewers {
 		if v == nil {
@@ -1236,12 +1246,17 @@ func applySourceLampState(base *ReceiverPageData, viewers []adapters.SourceAvail
 		if id == "" {
 			continue
 		}
-		configured[id] = v.Configured()
+		if v.Configured() {
+			configured[id] = true
+		}
 		if statusViewer, ok := v.(interface{ Status() adapters.Status }); ok {
-			st := statusViewer.Status()
-			if st.State == adapters.StateError {
+			if st := statusViewer.Status(); st.State == adapters.StateError {
 				issues[id] = st
+				continue
 			}
+		}
+		if v.Configured() {
+			ready[id] = true
 		}
 	}
 	for i := range base.Source.Buttons {
@@ -1253,7 +1268,8 @@ func applySourceLampState(base *ReceiverPageData, viewers []adapters.SourceAvail
 		id := strings.ToLower(b.Label)
 		b.Configured = configured[id]
 		b.Casting = id == castingSource && id != ""
-		if st, ok := issues[id]; ok {
+		// Adapters that share a lamp: it shows a fault only when none works.
+		if st, ok := issues[id]; ok && !ready[id] {
 			b.Issue = true
 			// Backstop: LastError reaches title/aria-label and SSE frames.
 			b.LastError = adapters.RedactErrorText(st.LastError)

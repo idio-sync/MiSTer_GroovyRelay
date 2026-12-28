@@ -70,7 +70,22 @@ type DisplayMetadata struct {
 	Primary   string // headline row (biggest)
 	Secondary string // attribution row
 	Tertiary  string // detail row (dim)
+
+	// What the second and third rows hold, when a legend on the display
+	// names it. Empty for anything else (a provider, an episode title).
+	SecondaryTag DisplayTag
+	TertiaryTag  DisplayTag
 }
+
+// DisplayTag names the kind of text in a display row.
+type DisplayTag string
+
+const (
+	DisplayTagArtist DisplayTag = "artist"
+	DisplayTagAlbum  DisplayTag = "album"
+	DisplayTagDate   DisplayTag = "date"
+	DisplayTagIndex  DisplayTag = "index" // season and episode number
+)
 
 type VisualizerRequest struct {
 	Enabled  bool

@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/idio-sync/MiSTer_GroovyRelay/internal/adapters"
+	"github.com/idio-sync/MiSTer_GroovyRelay/internal/core"
 )
 
 func readChassisCSS(t *testing.T) string {
@@ -316,5 +319,126 @@ func TestPhoneRemote_KeysNamedTimeShownPasteNearTop(t *testing.T) {
 	}
 	if tr, in, pad := order(".transport-strip"), order(".input-section"), order(".remote-pad"); !(tr < in && in < pad) {
 		t.Errorf("remote order = transport %d, paste %d, keypad %d; paste belongs between them", tr, in, pad)
+	}
+}
+
+// Links, torrents and local files all start from the INPUT row, so they
+// share one INPUT lamp instead of leaving every source lamp dark.
+func TestSourceLamps_InputLampCoversLinksTorrentsAndFiles(t *testing.T) {
+	t.Parallel()
+	lamp := func(viewers []adapters.SourceAvailabilityViewer, source, ref string) SourceButton {
+		data := idleSnapshot(Config{}, time.Now())
+		applySourceLampState(&data, viewers, source, ref)
+		for _, b := range data.Source.Buttons {
+			if b.Label == "INPUT" {
+				return b
+			}
+		}
+		t.Fatal("no INPUT lamp")
+		return SourceButton{}
+	}
+	ready := fakeSourceViewer{id: "url", configured: "yes"}
+	off := fakeSourceViewer{id: "localfiles", configured: "no"}
+	broken := fakeSourceViewer{id: "torrent", configured: "yes", status: adapters.Status{State: adapters.StateError, LastError: "port in use"}}
+
+	for _, source := range []string{"url", "torrent", "localfiles"} {
+		if got := lamp(nil, source, ""); !got.Casting {
+			t.Errorf("a %s cast must light INPUT: %+v", source, got)
+		}
+		if got := lamp(nil, "", source+":abc"); !got.Casting {
+			t.Errorf("a %s ref must light INPUT: %+v", source, got)
+		}
+	}
+	if got := lamp(nil, "plex", ""); got.Casting {
+		t.Error("a Plex cast must not light INPUT")
+	}
+	for _, order := range [][]adapters.SourceAvailabilityViewer{{ready, off, broken}, {broken, off, ready}} {
+		if got := lamp(order, "", ""); !got.Configured || got.Issue || got.LastError != "" {
+			t.Errorf("one working way in keeps INPUT ready: %+v", got)
+		}
+	}
+	if got := lamp([]adapters.SourceAvailabilityViewer{off, broken}, "", ""); !got.Issue || got.LastError != "port in use" {
+		t.Errorf("INPUT reports the fault when nothing else works: %+v", got)
+	}
+	if got := lamp([]adapters.SourceAvailabilityViewer{off}, "", ""); got.Configured || got.Issue {
+		t.Errorf("INPUT stays dark when everything is off: %+v", got)
+	}
+}
+
+// The legends above the title say what the rows below them hold.
+func TestVFDLegends_FollowWhatIsOnTheDisplay(t *testing.T) {
+	t.Parallel()
+	view := func(d core.DisplayMetadata) core.StatusHomeView {
+		return core.StatusHomeView{State: core.StatePlaying, Source: "jellyfin", Display: d}
+	}
+	for _, tc := range []struct {
+		name string
+		view core.StatusHomeView
+		want string
+	}{
+		{"standby is a message, not a title", core.StatusHomeView{State: core.StateIdle}, "text"},
+		{"music", view(core.DisplayMetadata{Primary: "T", Secondary: "A", Tertiary: "B", SecondaryTag: core.DisplayTagArtist, TertiaryTag: core.DisplayTagAlbum}), "title artist album"},
+		{"an empty row lights nothing", view(core.DisplayMetadata{Primary: "T", SecondaryTag: core.DisplayTagArtist, TertiaryTag: core.DisplayTagAlbum}), "title"},
+		{"episode", view(core.DisplayMetadata{Primary: "Lost", Secondary: "The Constant", Tertiary: "S04E05", TertiaryTag: core.DisplayTagIndex}), "title index"},
+	} {
+		got := snapshotFromSession(nonZeroConfig(), &fakeSessionViewer{view: tc.view}, nil, nil, nil, nil, time.Now())
+		if got.VFD.Legends != tc.want {
+			t.Errorf("%s: legends = %q, want %q", tc.name, got.VFD.Legends, tc.want)
+		}
+	}
+	if !vfdChanged(VFDData{Legends: "title"}, VFDData{Legends: "text"}) {
+		t.Error("a legend change must be sent to open pages")
+	}
+
+	tmpl, err := parseTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&out, "vfd", VFDData{State: "live", Primary: "T", Legends: "title artist"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<span data-vfd-legend="title" class="on">TITLE</span>`,
+		`<span data-vfd-legend="artist" class="on">ARTIST</span>`,
+		`<span data-vfd-legend="album">ALBUM</span>`,
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("legend rail missing %q", want)
+		}
+	}
+}
+
+// A lamp that can never light is decoration; the bridge does not record.
+func TestStatusBar_HasNoDeadRecLamp(t *testing.T) {
+	t.Parallel()
+	bar, err := chassisTemplatesFS.ReadFile("templates/status-bar.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(bar, []byte(">REC<")) {
+		t.Error("the REC lamp has no state behind it")
+	}
+}
+
+// Play order means nothing on a live channel, and took the room of its name.
+func TestChassisCSS_LiveCardsDropThePlayMode(t *testing.T) {
+	t.Parallel()
+	if rule := cssRuleBlock(t, readChassisCSS(t), "body.receiver .ch-card.live .meta .mode"); !strings.Contains(rule, "display: none;") {
+		t.Errorf("live cards must not print a play mode: %s", rule)
+	}
+}
+
+// Pinned to the lamp's corner, LIVE printed over the end of INPUT on phones.
+func TestChassisCSS_PhoneLampStatusHasItsOwnLine(t *testing.T) {
+	t.Parallel()
+	const phone = "@container chassis (max-width: 600px)"
+	css := readChassisCSS(t)
+	if lamp := cssRuleBlockInAtRules(t, css, phone, "body.receiver .source-cluster .lamp"); !strings.Contains(lamp, "grid-template-rows: 28px 13px 11px;") {
+		t.Errorf("phone lamps need a row for the status word: %s", lamp)
+	}
+	state := cssRuleBlockInAtRules(t, css, phone, "body.receiver .source-cluster .lamp.issue .state")
+	if strings.Contains(state, "position: absolute") {
+		t.Errorf("phone lamp status must stay in the grid: %s", state)
 	}
 }

@@ -281,7 +281,7 @@
       const data = JSON.parse(ev.data);
       notePrimary(data.primary);
       announceNowPlaying(data.primary, data.secondary);
-      latestTiers = { primary: data.primary || '', secondary: data.secondary || '', tertiary: data.tertiary || '' };
+      latestTiers = { primary: data.primary || '', secondary: data.secondary || '', tertiary: data.tertiary || '', legends: data.legends || 'title' };
       if (castFrom !== null && data.primary !== castFrom && data.primary !== 'STANDBY') endPending();
       if (!flashTimer && castFrom === null) renderTiers(latestTiers);
       const uptime = document.querySelector('[data-vfd-uptime]');
@@ -305,7 +305,17 @@
   let latestTiers = null;
   let flashTimer = null;
 
+  // The words above the rows. Tiers without legends are messages from the
+  // bridge, which is what TEXT stands for.
+  function applyLegends(legends) {
+    const lit = (legends || 'text').split(' ');
+    document.querySelectorAll('[data-vfd-legend]').forEach((el) => {
+      el.classList.toggle('on', lit.includes(el.getAttribute('data-vfd-legend')));
+    });
+  }
+
   function renderTiers(tiers) {
+    applyLegends(tiers.legends);
     applyTier('data-vfd-primary', tiers.primary);
     applyTier('data-vfd-secondary', tiers.secondary);
     applyTier('data-vfd-tertiary', tiers.tertiary);
@@ -374,6 +384,10 @@
       primary: primary ? primary.textContent : '',
       secondary: secondary ? secondary.textContent : '',
       tertiary: tertiary ? tertiary.textContent : '',
+      legends: Array.from(document.querySelectorAll('[data-vfd-legend]'))
+        .filter((el) => el.classList.contains('on'))
+        .map((el) => el.getAttribute('data-vfd-legend'))
+        .join(' '),
     };
     // Seed with the server-rendered text so the first SSE frame, which
     // repeats what is already on screen, is not announced.

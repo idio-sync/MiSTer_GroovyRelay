@@ -11,7 +11,9 @@ package adapters
 // the adapter's own clock.
 //
 // SourceID() returns one of the canonical source identifiers used by
-// the chassis source-cluster: "streams" | "plex" | "jellyfin" | "dlna".
+// the chassis source-cluster: "streams" | "plex" | "jellyfin" | "dlna" |
+// "spotify" | "airplay", or "url" | "torrent" | "localfiles", which share
+// the INPUT lamp.
 type SourceAvailabilityViewer interface {
 	SourceID() string
 	Configured() bool

@@ -228,6 +228,13 @@ function createHarness(initialState = 'idle', options = {}) {
         return null;
     }
   };
+  const legends = ['title', 'artist', 'album', 'date', 'index', 'text'].map((name) => {
+    const el = new FakeElement();
+    el.setAttribute('data-vfd-legend', name);
+    if ((options.legends || 'text').split(' ').includes(name)) el.classes.add('on');
+    return el;
+  });
+  document.querySelectorAll = (selector) => (selector === '[data-vfd-legend]' ? legends : []);
   document.dispatchEvent = () => {};
   // document.fonts is absent in the vm context — the guard in handleVfdEvent
   // checks `document.fonts && document.fonts.ready` so this is safe.
@@ -280,6 +287,7 @@ function createHarness(initialState = 'idle', options = {}) {
     lampCalls,
     timers,
     window,
+    lit: () => legends.filter((el) => el.classes.has('on')).map((el) => el.getAttribute('data-vfd-legend')).join(' '),
   };
 }
 
@@ -624,4 +632,27 @@ test('a refusal with no detail does not repeat itself on both lines', () => {
   h.window.Chassis.vfd.pending()('CAST FAILED');
   assert.equal(h.primary.textContent, 'CAST FAILED');
   assert.equal(h.secondary.textContent, 'COULD NOT START PLAYBACK');
+});
+
+test('the legends follow the display: title rows while playing, TEXT for messages', () => {
+  const h = createHarness('live', { legends: 'title' });
+  h.source.dispatch('vfd', {
+    data: JSON.stringify({ primary: 'Blue Monday', secondary: 'New Order', tertiary: 'PC&L', legends: 'title artist album' }),
+  });
+  assert.equal(h.lit(), 'title artist album');
+
+  h.window.Chassis.vfd.flash('PLEX', 'READY', '');
+  assert.equal(h.lit(), 'text', 'a message is up');
+  h.timers.splice(0).forEach((run) => run());
+  assert.equal(h.lit(), 'title artist album', 'the live rows are back');
+
+  h.window.Chassis.vfd.pending('LINK');
+  assert.equal(h.lit(), 'text', 'CASTING is a message');
+});
+
+test('a message before the first event gives the server legends back', () => {
+  const h = createHarness('live', { legends: 'title artist' });
+  h.window.Chassis.vfd.flash('PLEX', 'READY', '');
+  h.timers.splice(0).forEach((run) => run());
+  assert.equal(h.lit(), 'title artist');
 });

@@ -2198,7 +2198,8 @@ func TestMusicSessionRequestForPlay_SetsDisplayTiers(t *testing.T) {
 	p := PlayMediaRequest{Title: "Midnight City", MediaKey: "/library/metadata/1", TranscodeSessionID: "ts"}
 	md := MusicMetadata{Title: "Midnight City", Artist: "M83", Album: "Hurry Up, We're Dreaming"}
 	req := c.musicSessionRequestForPlay(p, md)
-	if req.DisplayMetadata.Primary != "Midnight City" || req.DisplayMetadata.Secondary != "M83" || req.DisplayMetadata.Tertiary != "Hurry Up, We're Dreaming" {
+	if req.DisplayMetadata.Primary != "Midnight City" || req.DisplayMetadata.Secondary != "M83" || req.DisplayMetadata.Tertiary != "Hurry Up, We're Dreaming" ||
+		req.DisplayMetadata.SecondaryTag != core.DisplayTagArtist || req.DisplayMetadata.TertiaryTag != core.DisplayTagAlbum {
 		t.Fatalf("DisplayMetadata = %+v", req.DisplayMetadata)
 	}
 }

@@ -63,11 +63,13 @@
       modeLabel.textContent = modeLabel.dataset.closedText || modeLabel.textContent;
       return;
     }
-    const provName = (tabsContainer.querySelector(`.catalog-provider-tab[data-provider="${cssEscape(activeProviderID)}"]`) || {}).textContent || '';
+    // Not the tab's text: that also holds its badge and channel count.
+    const tab = tabsContainer.querySelector(`.catalog-provider-tab[data-provider="${cssEscape(activeProviderID)}"]`);
+    const provName = (tab && tab.dataset.name) || '';
     const groupBtn = railHost.querySelector('.catalog-rail-group.active');
     const groupName = groupBtn ? groupBtn.firstChild.textContent.trim() : '';
     const channelCount = gridHost.querySelectorAll('.ch-card').length;
-    modeLabel.textContent = `Catalog · ${provName.trim()} · ${groupName} · ${channelCount} channels`;
+    modeLabel.textContent = `Catalog · ${provName} · ${groupName} · ${channelCount} ${channelCount === 1 ? 'channel' : 'channels'}`;
   }
 
   function positionIndicator() {
@@ -308,6 +310,7 @@
     const tab = elem('button', 'catalog-provider-tab' + (active ? ' active' : ''));
     tab.type = 'button';
     tab.dataset.provider = provider.id || '';
+    tab.dataset.name = provider.displayName || '';
 
     const badge = elem('span', 'ic ' + (provider.badgeClass || ''));
     badge.textContent = provider.badgeLabel || '';

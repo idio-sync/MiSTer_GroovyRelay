@@ -101,6 +101,7 @@ func snapshotFromStatusView(cfg Config, view core.StatusHomeView, vv VisualizerV
 		base.State = StateLive
 		base.VFD.State = string(StateLive)
 		base.VFD.Primary, base.VFD.Secondary, base.VFD.Tertiary = vfdTiersFromView(view)
+		base.VFD.Legends = vfdLegendsFromView(view)
 		// QueueCurrent / QueueTotal stay 0/0 (Phase 1 placeholder).
 		// SystemTime + Uptime are computed in idleSnapshot from `now` and
 		// cfg.StartedAt; they remain valid in live state.
@@ -269,6 +270,23 @@ func vfdTiersFromView(view core.StatusHomeView) (primary, secondary, tertiary st
 		primary = view.Title
 	}
 	return primary, view.Display.Secondary, view.Display.Tertiary
+}
+
+// vfdLegendText is lit while the display carries a message from the bridge
+// (STANDBY, CAST FAILED) rather than something that is playing.
+const vfdLegendText = "text"
+
+// vfdLegendsFromView lights TITLE for the headline row plus the legend for
+// each lower row that has text and a known kind.
+func vfdLegendsFromView(view core.StatusHomeView) string {
+	legends := "title"
+	if view.Display.Secondary != "" && view.Display.SecondaryTag != "" {
+		legends += " " + string(view.Display.SecondaryTag)
+	}
+	if view.Display.Tertiary != "" && view.Display.TertiaryTag != "" {
+		legends += " " + string(view.Display.TertiaryTag)
+	}
+	return legends
 }
 
 // formatPlaybackPosition renders the current position. Negative durations

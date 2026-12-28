@@ -47,11 +47,11 @@
   }
 
   function closedModeLabel(filled) {
-    return filled > 0 ? `Memory · drag to reorder · ${filled} / 12` : 'Memory · 0 / 12 slots';
+    return filled > 0 ? 'Memory · drag to reorder' : 'Memory';
   }
 
   function updateHeader(filled) {
-    if (presetCount) presetCount.textContent = '★ ' + filled;
+    if (presetCount) presetCount.textContent = `★ ${filled} / 12`;
     if (!modeLabel) return;
     const label = closedModeLabel(filled);
     modeLabel.dataset.closedText = label;
