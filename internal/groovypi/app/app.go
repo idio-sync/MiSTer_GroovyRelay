@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovy"
@@ -32,8 +33,8 @@ const (
 
 	statsInterval = 10 * time.Second
 
-	// wantReceiveBuffer holds 16 uncompressed fields, about a quarter second.
-	wantReceiveBuffer = 8 << 20
+	// receiveBuffer holds 16 uncompressed fields, about a quarter second.
+	receiveBuffer = 8 << 20
 )
 
 // Options adjusts an App. The zero value is what the appliance uses.
@@ -53,7 +54,7 @@ type App struct {
 	r      render.Renderer
 	disp   *display
 	player *audio.Player
-	sound  *soundWatch
+	sound  atomic.Pointer[soundWatch] // of the newest session
 
 	logoDelay, bindRetry, statsEvery, audioLimit time.Duration
 
@@ -62,32 +63,31 @@ type App struct {
 
 	statsMu sync.Mutex
 	stats   sessionStats
+	recv    *groovyrecv.Receiver // nil while there is no socket
 
 	// The rest belongs to the receive goroutine.
-	conn     *net.UDPConn
-	bufferOK bool // conn has our receive buffer size
-	session  groovyrecv.Session
-	fitted   []byte
+	session groovyrecv.Session
+	fitted  []byte
 }
 
 var _ groovyrecv.Handler = (*App)(nil)
 
 // New returns an App that takes ownership of r: Run closes it.
 func New(cfg Config, r render.Renderer, openAudio audio.Opener, opts Options) *App {
-	sound := &soundWatch{}
-	return &App{
+	a := &App{
 		cfg:        cfg,
 		opts:       opts,
 		r:          r,
 		disp:       newDisplay(r, cfg.SwapFields),
-		player:     audio.NewPlayer(sound.opener(openAudio), cfg.AudioDevice, cfg.AudioDelay),
-		sound:      sound,
 		logoDelay:  logoDelay,
 		bindRetry:  bindRetry,
 		statsEvery: statsInterval,
 		audioLimit: audioCloseLimit,
 		fitted:     make([]byte, rowBytes*render.Preset480i.FieldHeight()),
 	}
+	a.sound.Store(&soundWatch{})
+	a.player = audio.NewPlayer(a.watched(openAudio), cfg.AudioDevice, cfg.AudioDelay)
+	return a
 }
 
 // Run shows the logo and receives until ctx ends, which returns nil, or the
@@ -158,9 +158,15 @@ func (a *App) serve(ctx context.Context) {
 		} else {
 			lastLog = time.Time{}
 			slog.Info("waiting for a sender", "addr", conn.LocalAddr().String())
-			a.conn, a.bufferOK = conn, false
+			recv := groovyrecv.New(conn, a, groovyrecv.Options{
+				Timeout:       a.opts.Timeout,
+				ReceiveBuffer: receiveBuffer,
+			})
+			a.statsMu.Lock()
+			a.recv = recv
+			a.statsMu.Unlock()
 			a.setAddr(conn.LocalAddr())
-			err = groovyrecv.New(conn, a, groovyrecv.Options{Timeout: a.opts.Timeout}).Run(ctx)
+			err = recv.Run(ctx)
 			a.setAddr(nil)
 			if ctx.Err() != nil {
 				return
@@ -176,17 +182,15 @@ func (a *App) serve(ctx context.Context) {
 
 // SessionStart implements groovyrecv.Handler.
 func (a *App) SessionStart(s groovyrecv.Session) {
-	if a.conn != nil && !a.bufferOK {
-		// Not when binding: the engine sets a smaller size when it starts. No
-		// video can have arrived before this.
-		a.bufferOK = true
-		growReceiveBuffer(a.conn)
-	}
 	a.session = s
-	a.sound.begin()
+	st := sessionStats{active: true, sender: s.Sender, started: time.Now()}
+	if s.SampleRate > 0 {
+		st.sound = &soundWatch{}
+		a.sound.Store(st.sound)
+	}
 	a.player.Start(s.SampleRate, s.Channels) // opens the device in the background
 	a.statsMu.Lock()
-	a.stats = sessionStats{active: true, sound: s.SampleRate > 0, started: time.Now()}
+	a.stats = st
 	a.statsMu.Unlock()
 	if s.RGBMode != groovy.RGBMode888 {
 		a.unsupported("pixel format " + pixelFormat(s.RGBMode))
@@ -197,9 +201,6 @@ func (a *App) SessionStart(s groovyrecv.Session) {
 
 // Mode implements groovyrecv.Handler.
 func (a *App) Mode(ml groovy.Modeline) {
-	a.statsMu.Lock()
-	a.stats.haveFrame = false
-	a.statsMu.Unlock()
 	if a.session.RGBMode != groovy.RGBMode888 {
 		return // already said so
 	}
@@ -227,7 +228,7 @@ func (a *App) Field(f groovyrecv.Field) {
 	if sc == nil {
 		// The output is still changing mode. Keeping the field for later would
 		// only show it at the wrong time.
-		a.countField(f.Frame, fieldDropped)
+		a.countField(fieldDropped)
 		return
 	}
 	bgr := f.BGR
@@ -240,7 +241,7 @@ func (a *App) Field(f groovyrecv.Field) {
 		lines ^= 1
 	}
 	if err := a.r.PresentField(lines, bgr); err != nil {
-		a.countField(f.Frame, fieldDropped)
+		a.countField(fieldDropped)
 		if errors.Is(err, render.ErrClosed) {
 			a.disp.fail(fmt.Errorf("show a field: %w", err))
 		}
@@ -251,7 +252,7 @@ func (a *App) Field(f groovyrecv.Field) {
 	if sc.preset.Modeline.Interlaced() && lines == a.r.Raster().Field {
 		outcome = fieldLater
 	}
-	a.countField(f.Frame, outcome)
+	a.countField(outcome)
 }
 
 // Audio implements groovyrecv.Handler.
@@ -261,10 +262,10 @@ func (a *App) Audio(pcm []byte) { a.player.Push(pcm) }
 func (a *App) SessionEnd(reason string) {
 	a.player.Stop()
 	a.statsMu.Lock()
-	st := a.stats
+	attrs := a.statsAttrs()
 	a.stats = sessionStats{}
 	a.statsMu.Unlock()
-	slog.Info("cast ended", a.statsAttrs(st)...)
+	slog.Info("cast ended", attrs...)
 
 	switch reason {
 	case groovyrecv.EndRestart, groovyrecv.EndReplaced:

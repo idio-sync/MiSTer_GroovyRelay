@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"math/rand"
 	"net"
 	"slices"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovypi/audio"
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovypi/render"
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovyrecv"
+	"github.com/pierrec/lz4/v4"
 )
 
 const (
@@ -466,6 +469,75 @@ func TestDisplayFailureStops(t *testing.T) {
 			t.Errorf("run returned %v", err)
 		}
 	})
+	// Nothing is presented in these, so nobody else would notice.
+	for name, enter := range map[string]func(*rig){
+		"in black": func(r *rig) { r.start() },
+		"in a message": func(r *rig) {
+			r.start()
+			r.Mode(groovy.PAL576i50)
+		},
+		"in a cast without fields": func(r *rig) { r.cast(groovy.NTSC480i60) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, DefaultConfig(), nil)
+			enter(r)
+			eventually(t, "the scene", func() bool { sc := r.scene(); return sc != nil && sc.kind != sceneLogo })
+			_ = r.fake.Close()
+			select {
+			case err := <-r.done:
+				if !errors.Is(err, render.ErrClosed) {
+					t.Errorf("run returned %v", err)
+				}
+			case <-time.After(patience):
+				t.Fatal("nobody noticed")
+			}
+		})
+	}
+}
+
+// stuck is a display that has stopped refreshing. It notes how long it is waited
+// for.
+type stuck struct {
+	*render.Fake
+	waits chan time.Duration
+}
+
+func (s *stuck) WaitRefresh(ctx context.Context) error {
+	end, _ := ctx.Deadline()
+	select {
+	case s.waits <- time.Until(end):
+	default:
+	}
+	<-ctx.Done()
+	return fmt.Errorf("wait: %w", ctx.Err())
+}
+
+// Looking whether the display is alive must not hold up the next scene, nor take
+// a display that is only slow for a dead one.
+func TestAliveCheckIsShort(t *testing.T) {
+	r := &stuck{Fake: render.NewFake(time.Now), waits: make(chan time.Duration, 1)}
+	d := newDisplay(r, false)
+	d.begin()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.run(ctx) }()
+	for range 2 {
+		select {
+		case wait := <-r.waits:
+			if wait > 10*time.Millisecond {
+				t.Errorf("waits up to %v", wait)
+			}
+		case err := <-done:
+			t.Fatalf("run returned %v", err)
+		case <-time.After(patience):
+			t.Fatal("never looked")
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("run returned %v", err)
+	}
 }
 
 // clock is cranked by hand.
@@ -628,82 +700,263 @@ func TestSoundReadyAtOnce(t *testing.T) {
 	}
 }
 
-func TestStatsCountMissingFields(t *testing.T) {
-	r := newRig(t, DefaultConfig(), nil)
-	r.cast(groovy.NTSC480i60)
-	field := func(frame uint32) {
-		r.Field(groovyrecv.Field{Frame: frame, Field: uint8(frame & 1), BGR: solid(1, fieldBytes)})
-	}
-	for _, n := range []uint32{5, 6, 9, 9, 10, 3, 4, 900000, 900001} {
-		field(n) // 7 and 8 are missing; the jumps are new numbering
-	}
-	r.Mode(groovy.NTSC480i60)
-	field(900010)
-	if r.stats.missing != 2 || r.stats.next+r.stats.later != 10 {
-		t.Errorf("%+v", r.stats)
-	}
+// device is a sound device whose answers the test sets.
+type device struct {
+	writeErr, delayErr error
+	delay              int
 }
 
-// underrunning is a device that runs dry in both of the ways it can.
-type underrunning struct {
-	errs   []error
-	delays []int
-}
-
-func (u *underrunning) Write(pcm []byte) (int, error) {
-	err := u.errs[0]
-	u.errs = u.errs[1:]
-	if err != nil {
-		return 0, err
+func (d *device) Write(pcm []byte) (int, error) {
+	if d.writeErr != nil {
+		return 0, d.writeErr
 	}
 	return len(pcm) / 4, nil
 }
-func (u *underrunning) Delay() (int, error) {
-	d := u.delays[0]
-	u.delays = u.delays[1:]
-	return d, nil
+func (d *device) Delay() (int, error) { return d.delay, d.delayErr }
+func (d *device) Close() error        { return nil }
+
+// soundRig opens devices the way the Player does.
+type soundRig struct {
+	t    *testing.T
+	a    *App
+	open audio.Opener
+	next audio.Output // nil = there is no device
 }
-func (u *underrunning) Close() error { return nil }
+
+func newSoundRig(t *testing.T) *soundRig {
+	r := &soundRig{t: t, a: &App{}}
+	r.open = r.a.watched(func(string, int, int) (audio.Output, error) {
+		if r.next == nil {
+			return nil, errors.New("no such device")
+		}
+		return r.next, nil
+	})
+	return r
+}
+
+func (r *soundRig) opens(d *device) audio.Output {
+	r.t.Helper()
+	r.next = d
+	out, err := r.open("x", 48000, 2)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return out
+}
+
+func (r *soundRig) expect(w *soundWatch, state string, underruns uint64) {
+	r.t.Helper()
+	if w.state() != state || w.underruns.Load() != underruns {
+		r.t.Errorf("%s, %d underruns; want %s, %d", w.state(), w.underruns.Load(), state, underruns)
+	}
+}
 
 func TestSoundWatch(t *testing.T) {
-	var w soundWatch
-	w.begin()
-	expect := func(state string, underruns uint64) {
-		t.Helper()
-		if got := w.state(true); got != state || w.underruns.Load() != underruns {
-			t.Errorf("%s, %d underruns; want %s, %d", got, w.underruns.Load(), state, underruns)
+	r := newSoundRig(t)
+	w := &soundWatch{}
+	r.a.sound.Store(w)
+	r.expect(w, "opening", 0)
+	if _, err := r.open("x", 48000, 2); err == nil {
+		t.Fatal("the error was lost")
+	}
+	r.expect(w, "no device", 0)
+
+	pcm := make([]byte, 1920)
+	d := &device{}
+	out := r.opens(d)
+	_, _ = out.Delay() // nothing written yet: not an underrun
+	r.expect(w, "waiting for sound", 0)
+	_, _ = out.Write(pcm)
+	r.expect(w, "playing", 0)
+	d.writeErr = audio.ErrUnderrun
+	_, _ = out.Write(pcm)
+	r.expect(w, "waiting for sound", 1)
+	_, _ = out.Delay() // the same underrun
+	r.expect(w, "waiting for sound", 1)
+	d.writeErr, d.delay = nil, 480
+	_, _ = out.Write(pcm)
+	_, _ = out.Delay()
+	r.expect(w, "playing", 1)
+	d.delay = 0
+	_, _ = out.Delay()
+	_, _ = out.Delay()
+	r.expect(w, "waiting for sound", 2)
+
+	// Unplugged while playing, then plugged in again before there is new sound.
+	for _, broken := range []*device{{writeErr: errors.New("gone"), delay: 480}, {delayErr: errors.New("gone")}} {
+		d := &device{delay: 480}
+		out := r.opens(d)
+		_, _ = out.Write(pcm)
+		r.expect(w, "playing", 2)
+		*d = *broken
+		if _, err := out.Delay(); err == nil {
+			_, _ = out.Write(pcm)
+		}
+		r.expect(w, "no device", 2)
+		r.opens(&device{})
+		r.expect(w, "waiting for sound", 2)
+	}
+}
+
+// The Player may still be inside a call for the session before.
+func TestSoundWatch_LateCallsOfTheLastSession(t *testing.T) {
+	r := newSoundRig(t)
+	first, second := &soundWatch{}, &soundWatch{}
+	r.a.sound.Store(first)
+	d := &device{}
+	out := r.opens(d)
+	r.a.sound.Store(second)
+	_, _ = out.Write(make([]byte, 1920))
+	d.writeErr = audio.ErrUnderrun
+	_, _ = out.Write(make([]byte, 1920))
+	r.expect(first, "waiting for sound", 1)
+	r.expect(second, "opening", 0)
+}
+
+func TestEachSessionHasItsOwnSoundWatch(t *testing.T) {
+	r := newRig(t, DefaultConfig(), nil)
+	r.start()
+	first := r.stats.sound
+	first.underruns.Add(3)
+	r.SessionEnd(groovyrecv.EndRestart)
+	r.start()
+	if second := r.stats.sound; second == first || second.underruns.Load() != 0 || r.sound.Load() != second {
+		t.Error("the second session reports the sound of the first")
+	}
+	r.SessionEnd(groovyrecv.EndRestart)
+	r.SessionStart(groovyrecv.Session{RGBMode: groovy.RGBMode888})
+	if r.stats.sound != nil {
+		t.Error("a session without sound reports some")
+	}
+}
+
+// logLines collects what is logged, as "message key=value ...".
+type logLines struct {
+	mu    sync.Mutex
+	lines []map[string]string
+}
+
+func (l *logLines) Enabled(context.Context, slog.Level) bool { return true }
+func (l *logLines) WithAttrs([]slog.Attr) slog.Handler       { return l }
+func (l *logLines) WithGroup(string) slog.Handler            { return l }
+func (l *logLines) Handle(_ context.Context, r slog.Record) error {
+	line := map[string]string{"msg": r.Message}
+	r.Attrs(func(a slog.Attr) bool { line[a.Key] = a.Value.String(); return true })
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, line)
+	return nil
+}
+
+func (l *logLines) with(msg string) []map[string]string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []map[string]string
+	for _, line := range l.lines {
+		if line["msg"] == msg {
+			out = append(out, line)
 		}
 	}
-	expect("opening", 0)
-	fail := errors.New("no such device")
-	if _, err := w.opener(func(string, int, int) (audio.Output, error) { return nil, fail })("x", 48000, 2); err != fail {
-		t.Fatal(err)
+	return out
+}
+
+func captureLog(t *testing.T) *logLines {
+	old, l := slog.Default(), &logLines{}
+	slog.SetDefault(slog.New(l))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return l
+}
+
+// sendField sends a field as LZ4, without the datagrams for which drop is true.
+// It takes about 10 of them.
+func sendField(t *testing.T, conn *net.UDPConn, frame uint32, drop func(chunk int) bool) {
+	t.Helper()
+	bgr := solid(0, fieldBytes)
+	rand.New(rand.NewSource(int64(frame))).Read(bgr[:12000])
+	block := make([]byte, lz4.CompressBlockBound(len(bgr)))
+	var c lz4.Compressor
+	block = block[:groovy.LZ4CompressBlockInto(&c, block, bgr)]
+	pkts := [][]byte{groovy.BuildBlitHeader(groovy.BlitOpts{Frame: frame, Field: uint8(frame+1) & 1,
+		Compressed: true, CompressedSize: uint32(len(block))})}
+	for ; len(block) > 0; block = block[min(len(block), groovy.MaxDatagram):] {
+		pkts = append(pkts, block[:min(len(block), groovy.MaxDatagram)])
 	}
-	expect("no device", 0)
-	dev := &underrunning{errs: []error{nil, audio.ErrUnderrun, nil, fail}, delays: []int{0, 0, 480, 0, 0}}
-	out, err := w.opener(func(string, int, int) (audio.Output, error) { return dev, nil })("x", 48000, 2)
-	if err != nil {
-		t.Fatal(err)
+	for i, p := range pkts {
+		if drop != nil && drop(i) {
+			continue
+		}
+		if _, err := conn.Write(p); err != nil {
+			t.Fatal(err)
+		}
 	}
-	pcm := make([]byte, 1920)
-	_, _ = out.Delay() // nothing written yet: not an underrun
-	expect("waiting for sound", 0)
-	_, _ = out.Write(pcm)
-	expect("playing", 0)
-	_, _ = out.Write(pcm)
-	expect("waiting for sound", 1)
-	_, _ = out.Delay() // the same underrun
-	expect("waiting for sound", 1)
-	_, _ = out.Write(pcm)
-	_, _ = out.Delay()
-	expect("playing", 1)
-	_, _ = out.Delay()
-	_, _ = out.Delay()
-	expect("waiting for sound", 2)
-	_, _ = out.Write(pcm)
-	expect("no device", 2)
-	if w.state(false) != "off" {
-		t.Error("a session without sound is off")
+}
+
+// The figures in the log are those of one session, and tell a loss on the
+// network from a sender that leaves frames out.
+func TestRun_StatsLines(t *testing.T) {
+	logs := captureLog(t)
+	cfg := DefaultConfig()
+	cfg.Port = 0
+	r := runApp(t, cfg, func(r *running) { r.App.statsEvery = 10 * time.Millisecond })
+	conn := r.dial(t)
+
+	expect := func(line map[string]string, want map[string]string) {
+		t.Helper()
+		for k, v := range want {
+			if line[k] != v {
+				t.Errorf("%s: %s=%q, want %q", line["msg"], k, line[k], v)
+			}
+		}
+	}
+	cast := func(n int, frames func()) (ended map[string]string) {
+		t.Helper()
+		ask(t, conn, groovy.BuildInit(groovy.LZ4ModeDefault, 0, 0, groovy.RGBMode888))
+		if _, err := conn.Write(groovy.BuildSwitchres(groovy.NTSC480i60)); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the video scene", func() bool {
+			sc := r.disp.video()
+			return sc != nil
+		})
+		frames()
+		seen := len(logs.with("casting"))
+		eventually(t, "two more lines", func() bool { return len(logs.with("casting")) >= seen+2 })
+		if _, err := conn.Write(groovy.BuildClose()); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the last line", func() bool { return len(logs.with("cast ended")) == n })
+		return logs.with("cast ended")[n-1]
+	}
+
+	want := map[string]string{"fields_shown": "4", "fields_damaged": "1", "acks_withheld": "1",
+		"frame_numbers_skipped": "0", "fields_repeated": "0", "audio": "off",
+		"sender": conn.LocalAddr().String()}
+	ended := cast(1, func() {
+		for f := uint32(1); f <= 5; f++ {
+			var drop func(int) bool
+			if f == 3 {
+				drop = func(chunk int) bool { return chunk == 2 }
+			}
+			sendField(t, conn, f, drop)
+		}
+	})
+	expect(ended, want)
+	casting := logs.with("casting")
+	expect(casting[len(casting)-1], want)
+
+	ended = cast(2, func() { // a source that stalls for ten fields
+		for _, f := range []uint32{1, 2, 13, 14} {
+			sendField(t, conn, f, nil)
+		}
+	})
+	expect(ended, map[string]string{"fields_shown": "4", "fields_damaged": "0", "acks_withheld": "0",
+		"frame_numbers_skipped": "10"})
+
+	if buf := logs.with("groovyrecv: receive buffer"); len(buf) != 1 || buf[0]["wanted"] != "8388608" {
+		// A warning with another text is logged where the system grants less.
+		if small := logs.with("groovyrecv: receive buffer is small; fields may be lost"); len(small) != 1 || small[0]["wanted"] != "8388608" {
+			t.Errorf("receive buffer: %v %v", buf, small)
+		}
 	}
 }
 

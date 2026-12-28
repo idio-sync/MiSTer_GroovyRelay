@@ -438,8 +438,8 @@ func TestBlit_OtherPixelFormatsAreFollowedButDropped(t *testing.T) {
 			r.send(rawOrLZ4(compressed, 1, 0, bgr)...)
 			r.send(audioChunk(noise(1, 3200))...)
 			r.send(rawOrLZ4(compressed, 2, 1, bgr)...)
-			if len(r.fields) != 0 || len(r.audio) != 1 || r.e.st.damaged != 0 {
-				t.Errorf("mode %d lz4 %d: %d fields, %d audio, %d damaged", mode, compressed, len(r.fields), len(r.audio), r.e.st.damaged)
+			if len(r.fields) != 0 || len(r.audio) != 1 || r.stats().DamagedFields != 0 {
+				t.Errorf("mode %d lz4 %d: %d fields, %d audio, %d damaged", mode, compressed, len(r.fields), len(r.audio), r.stats().DamagedFields)
 			}
 			wantList(t, "echoes", r.echoes(), 1, 2)
 		}

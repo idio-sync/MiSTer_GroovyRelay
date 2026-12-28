@@ -67,16 +67,22 @@ To turn it off, pull the power. The card is not written to in normal use.
    **bootfs** drive (right-click, New, Text Document; `fieldtest.txt` is fine).
 2. Start the Pi. It shows a test pattern instead of waiting for video.
 3. Wait a few seconds after the pattern appears, then look for:
-   - **A steady green block that says OK.** A red block that says LATE means the
-     two halves of the picture are the wrong way round. A mix or flicker between
-     them is worth reporting too.
+   - **A steady green block that says OK.** The picture is shown in two halves
+     that take turns. A red block that says LATE means the Pi is running late, or
+     is wrong about which half is showing at the moment.
    - **A bar that moves smoothly** from side to side, without a comb-like edge
      and without jumping.
    - **Slanted lines that look straight**, not like a staircase that shimmers.
    - Correct colours, and a picture that does not roll or tear.
 4. Delete the `fieldtest` file to go back to normal.
 
-If the block is red, set `swap_fields = true` in `groovypi.toml` and try again.
+If the slanted lines look jagged or have teeth, set `swap_fields = true` in
+`groovypi.toml` and try again.
+
+If the block stays red or flickers after the first few seconds, leave
+`swap_fields` alone: it cannot change the block's colour. The picture can still
+be right, so [save the log](#get-the-logs-without-logging-in) while the pattern is
+showing, and report it.
 
 ## 6. Send video to it
 
@@ -105,7 +111,8 @@ not resolve inside many Docker containers.
 | No signal, green light flickers normally | Check the adapter and cable, then get the logs. |
 | No signal, and no `groovypi-log.txt` three minutes after starting with a `savelogs` file | The new kernel did not start, or could not open the card. Try a [development card](#for-developers): it keeps the normal kernel, so you can go back to it. |
 | Logo appears, but casting does nothing | Check the address in the second relay, and that both are on the same network. |
-| Motion looks jagged in 480i | Run the picture check above, then try `swap_fields = true`. |
+| Motion looks jagged in 480i | Run the [picture check](#5-check-the-picture-first). If its slanted lines are jagged too, set `swap_fields = true`. |
+| Red or flickering block in the picture check | Leave `swap_fields` alone. Get the logs and report it. |
 | No sound | Check the plug is in the headphone jack, and `audio_device`. |
 
 ### Get the logs without logging in
@@ -174,8 +181,15 @@ sudo bash install-dev.sh groovypi-kernel.tar.gz groovypi-receiver
 `sudo bash install-dev.sh --uninstall` goes back to the normal kernel.
 
 If you cannot reach the Pi after the restart, put the card in a PC. On the
-**bootfs** drive, delete `config.txt` and rename `config.txt.before-groovypi` to
-`config.txt`. The Pi then starts its normal kernel again, with Wi-Fi.
+**bootfs** drive, delete `config.txt`, make a copy of
+`config.txt.before-groovypi`, and name the copy `config.txt`. Keep the original:
+the next step needs it. The Pi then starts its normal kernel again, with Wi-Fi.
+Once you can log in, run this in the `groovypi` folder to remove the rest, then
+restart:
+
+```sh
+sudo bash install-dev.sh --uninstall
+```
 
 The kernel boots from its own `groovypi/` folder on the boot partition through
 `os_prefix` in `config.txt`, so package updates cannot replace it.

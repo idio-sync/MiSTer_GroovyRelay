@@ -22,9 +22,9 @@ const (
 	// GET_STATUS after every 2 s without other traffic.
 	DefaultTimeout = 10 * time.Second
 
-	// wantRcvBuf holds several uncompressed fields (518 KB each), so that
-	// decoding one or a busy scheduler does not lose the next.
-	wantRcvBuf = 4 << 20
+	// DefaultReceiveBuffer holds several uncompressed fields (518 KB each), so
+	// that decoding one or a busy scheduler does not lose the next.
+	DefaultReceiveBuffer = 4 << 20
 
 	// maxPoll is how often Run looks at the clock without traffic.
 	maxPoll = 250 * time.Millisecond
@@ -34,21 +34,28 @@ const (
 type Options struct {
 	Timeout time.Duration    // silence that ends a session; 0 = DefaultTimeout
 	Now     func() time.Time // clock; nil = time.Now
+	// ReceiveBuffer is the size in bytes to ask for; 0 = DefaultReceiveBuffer.
+	// Run logs what the system granted.
+	ReceiveBuffer int
 }
 
 // Receiver serves one UDP socket.
 type Receiver struct {
-	conn *net.UDPConn
-	now  func() time.Time
-	poll time.Duration
-	eng  *engine
+	conn   *net.UDPConn
+	now    func() time.Time
+	poll   time.Duration
+	buffer int
+	eng    *engine
 }
 
 // New returns a Receiver that takes ownership of conn.
 func New(conn *net.UDPConn, handler Handler, options Options) *Receiver {
-	r := &Receiver{conn: conn, now: options.Now}
+	r := &Receiver{conn: conn, now: options.Now, buffer: options.ReceiveBuffer}
 	if r.now == nil {
 		r.now = time.Now
+	}
+	if r.buffer <= 0 {
+		r.buffer = DefaultReceiveBuffer
 	}
 	timeout := options.Timeout
 	if timeout <= 0 {
@@ -59,13 +66,18 @@ func New(conn *net.UDPConn, handler Handler, options Options) *Receiver {
 	return r
 }
 
+// Stats returns the figures of the running session, or of the last one after it
+// has ended. They are complete when Handler.SessionEnd is called and start from
+// zero just before Handler.SessionStart. It may be called from any goroutine.
+func (r *Receiver) Stats() Stats { return r.eng.st.snapshot() }
+
 // Run receives until ctx ends, which returns nil, or the socket fails. It ends
 // a running session, closes the socket, and makes every Handler call from the
 // calling goroutine. Call it once.
 func (r *Receiver) Run(ctx context.Context) error {
 	defer r.conn.Close()
 	defer r.eng.end(EndShutdown)
-	setReceiveBuffer(r.conn, wantRcvBuf)
+	r.growBuffer()
 
 	// Wake the read below when ctx ends. If that races with a new deadline
 	// the loop notices at the next poll.
@@ -104,6 +116,19 @@ func (r *Receiver) Run(ctx context.Context) error {
 			r.eng.tick(r.now())
 			time.Sleep(time.Millisecond)
 		}
+	}
+}
+
+func (r *Receiver) growBuffer() {
+	granted, err := setReceiveBuffer(r.conn, r.buffer)
+	switch {
+	case err != nil:
+		slog.Warn("groovyrecv: receive buffer not changed; fields may be lost", "wanted", r.buffer, "err", err)
+	case granted < r.buffer:
+		// On Linux, raise net.core.rmem_max or grant CAP_NET_ADMIN.
+		slog.Warn("groovyrecv: receive buffer is small; fields may be lost", "wanted", r.buffer, "granted", granted)
+	default:
+		slog.Info("groovyrecv: receive buffer", "wanted", r.buffer, "granted", granted)
 	}
 }
 

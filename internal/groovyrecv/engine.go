@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovy"
@@ -76,9 +77,42 @@ const (
 	payloadAudio
 )
 
-// counters are logged when a session ends.
+// Stats counts what became of a session's fields and audio.
+type Stats struct {
+	Fields     uint64 // arrived whole
+	Duplicates uint64 // headers that say to repeat the last field
+	// DamagedFields arrived in part or could not be decoded. A field that is
+	// missing altogether is not among them, see SkippedFrames.
+	DamagedFields uint64
+	// FrameGaps counts the jumps in the frame numbers and SkippedFrames the
+	// numbers left out. Lost headers cause them, but so does the relay when its
+	// source stalls or is slow, so they are no sign of a bad network.
+	FrameGaps, SkippedFrames uint64
+	DeltasDropped            uint64 // whole, but what they build on is missing
+	DamagedAudio             uint64
+	ACKsWithheld             uint64 // to ask for full fields after a loss
+}
+
+// counters are the live Stats. Only the engine writes them, but anyone may read
+// them, so that the receive path never waits for a reader.
 type counters struct {
-	fields, dups, damaged, frameGaps, deltasDropped, audioDamaged, withheld uint64
+	fields, dups, damaged, frameGaps, skipped, deltasDropped, audioDamaged, withheld atomic.Uint64
+}
+
+func (c *counters) snapshot() Stats {
+	return Stats{
+		Fields: c.fields.Load(), Duplicates: c.dups.Load(), DamagedFields: c.damaged.Load(),
+		FrameGaps: c.frameGaps.Load(), SkippedFrames: c.skipped.Load(),
+		DeltasDropped: c.deltasDropped.Load(), DamagedAudio: c.audioDamaged.Load(),
+		ACKsWithheld: c.withheld.Load(),
+	}
+}
+
+func (c *counters) reset() {
+	for _, n := range []*atomic.Uint64{&c.fields, &c.dups, &c.damaged, &c.frameGaps,
+		&c.skipped, &c.deltasDropped, &c.audioDamaged, &c.withheld} {
+		n.Store(0)
+	}
 }
 
 // engine is the receiver without its socket: datagrams and time go in, replies
@@ -273,7 +307,7 @@ func (e *engine) finish(now time.Time) bool {
 }
 
 func (e *engine) deliver(data []byte) {
-	e.st.fields++
+	e.st.fields.Add(1)
 	if !e.mode.wholeFrames {
 		e.h.Field(Field{Frame: e.hdr.Frame, Field: e.hdr.Field, BGR: data})
 		return
@@ -295,7 +329,7 @@ func (e *engine) damaged(now time.Time) {
 	kind := e.kind
 	e.kind = payloadNone
 	if kind == payloadAudio {
-		e.st.audioDamaged++
+		e.st.audioDamaged.Add(1)
 		e.logLoss(now)
 		return
 	}
@@ -305,7 +339,7 @@ func (e *engine) damaged(now time.Time) {
 }
 
 func (e *engine) lostField(now time.Time, field uint8) {
-	e.st.damaged++
+	e.st.damaged.Add(1)
 	e.dec.Invalidate(field)
 	e.resync.lost(field, now)
 	e.logLoss(now)
@@ -320,14 +354,16 @@ func (e *engine) logLoss(now time.Time) {
 }
 
 func (e *engine) countersAttrs() []any {
+	st := e.st.snapshot()
 	return []any{
-		"fields", e.st.fields,
-		"duplicates", e.st.dups,
-		"damaged_fields", e.st.damaged,
-		"frame_gaps", e.st.frameGaps,
-		"deltas_dropped", e.st.deltasDropped,
-		"damaged_audio", e.st.audioDamaged,
-		"acks_withheld", e.st.withheld,
+		"fields", st.Fields,
+		"duplicates", st.Duplicates,
+		"damaged_fields", st.DamagedFields,
+		"frame_gaps", st.FrameGaps,
+		"skipped_frames", st.SkippedFrames,
+		"deltas_dropped", st.DeltasDropped,
+		"damaged_audio", st.DamagedAudio,
+		"acks_withheld", st.ACKsWithheld,
 	}
 }
 
@@ -475,7 +511,6 @@ func (e *engine) init(now time.Time, from netip.AddrPort, data []byte) {
 	}
 	e.active, e.peer, e.lastRecv, e.closeAt = true, from, now, time.Time{}
 	e.session = session{cfg: cfg}
-	e.st = counters{}
 	e.dec.Reset()
 
 	// The sender takes its first word on audio from this ACK (the relay stores
@@ -494,6 +529,7 @@ func (e *engine) init(now time.Time, from netip.AddrPort, data []byte) {
 		slog.Info("groovyrecv: session ended", append([]any{"reason", reason}, attrs...)...)
 		e.h.SessionEnd(reason)
 	}
+	e.st.reset() // not before SessionEnd, which may ask for them
 	slog.Info("groovyrecv: session started",
 		"sender", cfg.Sender.String(), "lz4", cfg.Compressed,
 		"sample_rate", cfg.SampleRate, "rgb_mode", cfg.RGBMode)
@@ -561,7 +597,10 @@ func (e *engine) blit(now time.Time, data []byte) {
 		// At least one header went missing with its field, or the sender
 		// skipped frames (the relay does while its source stalls). Either way
 		// we may not have what the next delta builds on.
-		e.st.frameGaps++
+		e.st.frameGaps.Add(1)
+		if step := hdr.Frame - e.lastFrame; 1 < step && step <= maxFrameStep {
+			e.st.skipped.Add(uint64(step - 1)) // more is a new numbering
+		}
 		if e.cfg.Compressed {
 			e.dec.Reset()
 			e.resync.gapSeen(now)
@@ -594,7 +633,7 @@ func (e *engine) blit(now time.Time, data []byte) {
 	}
 	fpgaFrame, fpgaVCount := e.clock.observe(hdr.Frame, hdr.VSync, st)
 	if e.resync.withhold(now) {
-		e.st.withheld++
+		e.st.withheld.Add(1)
 	} else {
 		e.sendACK(e.peer, groovy.ACK{
 			FrameEcho: hdr.Frame, VCountEcho: hdr.VSync,
@@ -607,7 +646,7 @@ func (e *engine) blit(now time.Time, data []byte) {
 	case e.mode.fieldBytes == 0:
 		// No mode yet: the size is unknown, so the payload passes as strays.
 	case !e.cfg.Compressed && len(data) == groovy.BlitHeaderRawDup && hdr.Duplicate:
-		e.st.dups++
+		e.st.dups.Add(1)
 	case e.cfg.Compressed && len(data) == groovy.BlitHeaderRawDup && hdr.Duplicate:
 		// Not valid with compression on, but nothing was missed either.
 	case e.cfg.Compressed != hdr.Compressed,
@@ -622,7 +661,7 @@ func (e *engine) blit(now time.Time, data []byte) {
 		e.hdr = hdr
 		unused := e.cfg.RGBMode != groovy.RGBMode888
 		if hdr.Delta && !unused && !e.dec.HasHistory(hdr.Field) {
-			e.st.deltasDropped++
+			e.st.deltasDropped.Add(1)
 			if !e.resync.waiting[hdr.Field] {
 				e.resync.lost(hdr.Field, now)
 			}

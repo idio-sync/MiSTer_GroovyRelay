@@ -15,7 +15,8 @@ hostname = "groovypi"
 port = 32100
 
 # Set to true only if motion in 480i looks jagged or shimmers up and down.
-# It swaps which of the two sets of lines is drawn first.
+# A 480i picture is sent as two halves that take turns. This swaps which lines
+# each half is drawn on.
 swap_fields = false
 
 # Where sound comes out. "headphones" is the Pi's own headphone jack.

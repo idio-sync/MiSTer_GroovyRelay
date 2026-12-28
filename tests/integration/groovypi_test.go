@@ -55,7 +55,10 @@ func TestGroovyPi(t *testing.T) {
 				})
 			}
 		}
-		t.Run("loss", func(t *testing.T) { t.Parallel(); testLoss(t, pulse) })
+		t.Run("loss", func(t *testing.T) { t.Parallel(); testLoss(t, pulse, logs) })
+		for name, codec := range map[string]dataplane.Codec{"LZ4": dataplane.CodecLZ4, "raw": dataplane.CodecRaw} {
+			t.Run("stall "+name, func(t *testing.T) { t.Parallel(); testStall(t, pulse, logs, codec) })
+		}
 		t.Run("seek and close", func(t *testing.T) { t.Parallel(); testSeekAndClose(t, pulse) })
 		t.Run("silence", func(t *testing.T) { t.Parallel(); testSilence(t, pulse) })
 		t.Run("takeover", func(t *testing.T) { t.Parallel(); testTakeover(t, pulse) })
@@ -152,12 +155,13 @@ func (c *timing) done(t *testing.T) {
 // checks were seen to fail for lack of CPU time.
 const maxLate = 0.03
 
-// relayLog counts what the relay logs about the field relation. It is the only
-// place where the relay says so.
+// relayLog counts what the relay logs about the field relation, and keeps the
+// receiver's summary of each cast. Neither is available in another way.
 type relayLog struct {
 	slog.Handler
 	locked, slipped atomic.Int32
 	expected        atomic.Int32 // casts long enough to lock
+	ended           sync.Map     // sender's address -> figures as map[string]uint64
 }
 
 func (l *relayLog) Handle(ctx context.Context, r slog.Record) error {
@@ -166,6 +170,20 @@ func (l *relayLog) Handle(ctx context.Context, r slog.Record) error {
 		l.locked.Add(1)
 	case "field parity slipped; fields now land on the opposite raster field":
 		l.slipped.Add(1)
+	case "cast ended":
+		sender, figures := "", map[string]uint64{}
+		r.Attrs(func(a slog.Attr) bool {
+			switch a.Value.Kind() {
+			case slog.KindString:
+				if a.Key == "sender" {
+					sender = a.Value.String()
+				}
+			case slog.KindUint64:
+				figures[a.Key] = a.Value.Uint64()
+			}
+			return true
+		})
+		l.ended.Store(sender, figures)
 	}
 	return l.Handler.Handle(ctx, r)
 }
@@ -490,13 +508,52 @@ type wireSender struct {
 	left       int
 }
 
+// growBuffer enlarges a socket's receive buffer as far as the system allows. Some
+// refuse a size above their limit, others silently grant less.
+func growBuffer(conn *net.UDPConn) {
+	for size := 8 << 20; size >= 64<<10 && conn.SetReadBuffer(size) != nil; {
+		size /= 2
+	}
+}
+
+// bufferCapacity finds out how much a socket really holds while nobody reads, up
+// to want bytes. That counts the system's overhead, which no option reports.
+func bufferCapacity(t *testing.T, want int) (bytes int) {
+	t.Helper()
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	growBuffer(conn)
+	out, err := net.DialUDP("udp4", nil, conn.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	pkt := make([]byte, groovy.MaxDatagram)
+	for sent := 0; sent < want; sent += len(pkt) {
+		if _, err := out.Write(pkt); err != nil {
+			break
+		}
+	}
+	for {
+		_ = conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		n, err := conn.Read(pkt)
+		if err != nil {
+			return bytes
+		}
+		bytes += n
+	}
+}
+
 func newWire(t *testing.T, target *net.UDPAddr) *wire {
 	t.Helper()
 	front, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = front.SetReadBuffer(8 << 20)
+	growBuffer(front)
 	w := &wire{front: front, target: target, senders: map[netip.AddrPort]*wireSender{}}
 	w.wg.Add(1)
 	go w.forward()
@@ -627,6 +684,15 @@ func (s *wireSender) seen() (fields []wireField, acks []groovy.ACK, closes int) 
 	return slices.Clone(s.fields), slices.Clone(s.acks), s.closes
 }
 
+// figures waits for the receiver's summary of this relay's cast.
+func (r *relay) figures(logs *relayLog) map[string]uint64 {
+	r.t.Helper()
+	addr := r.wireSender().back.LocalAddr().String()
+	var got any
+	piWait(r.t, "the receiver's summary", func() (ok bool) { got, ok = logs.ended.Load(addr); return ok })
+	return got.(map[string]uint64)
+}
+
 // ---- relay ----
 
 // relay is a sender with its socket, which the relay keeps between casts.
@@ -649,8 +715,11 @@ func newRelay(t *testing.T, w *wire, p *pulse) *relay {
 
 // seen is what went over the wire since the last INIT.
 func (r *relay) seen() (fields []wireField, acks []groovy.ACK, closes int) {
-	addr := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(r.sender.SourcePort()))
-	return r.wire.sender(addr).seen()
+	return r.wireSender().seen()
+}
+
+func (r *relay) wireSender() *wireSender {
+	return r.wire.sender(netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(r.sender.SourcePort())))
 }
 
 func piPlane(ml groovy.Modeline, codec dataplane.Codec, src dataplane.FrameSource) dataplane.PlaneConfig {
@@ -697,7 +766,22 @@ func (r *relay) cast(cfg dataplane.PlaneConfig) (stop func()) {
 
 // ---- cases ----
 
+// skipSmallBuffers skips a raw cast where a socket cannot hold two raw fields.
+// The relay sends each as one burst of half a megabyte, so a reader that is a
+// little late would lose some of it. The other casts are far smaller.
+func skipSmallBuffers(t *testing.T, codec dataplane.Codec) {
+	t.Helper()
+	want := 2 * groovy.FieldPayloadBytes(720, 240, 0, 3)
+	if codec != dataplane.CodecRaw {
+		return
+	}
+	if got := bufferCapacity(t, want); got < want {
+		t.Skipf("UDP sockets hold only %d bytes here, and raw fields need %d (on Linux, raise net.core.rmem_max)", got, want)
+	}
+}
+
 func testIntact(t *testing.T, pulse *pulse, ml groovy.Modeline, codec dataplane.Codec) {
+	skipSmallBuffers(t, codec)
 	timing := newTiming(pulse)
 	src := &pictures{source: 1, noise: 600, moving: codec == dataplane.CodecRaw}
 	s := newScreen(src)
@@ -911,7 +995,7 @@ func median(v []float64) float64 {
 	return v[len(v)/2]
 }
 
-func testLoss(t *testing.T, pulse *pulse) {
+func testLoss(t *testing.T, pulse *pulse, logs *relayLog) {
 	// 40 fields apart: more than the 30 within which the relay reacts to one
 	// loss only, and less than the 60 after which it sends full fields anyway,
 	// so that those cannot pass for a reaction.
@@ -971,6 +1055,53 @@ func testLoss(t *testing.T, pulse *pulse) {
 		t.Logf("field %d: full field after %d, picture after %d", at, full, back)
 		if back == 0 || back > soon || full == 0 || full > soon {
 			timing.errorf("field %d: a full field came after %d and the picture after %d fields, want at most %d", at, full, back, soon)
+		}
+	}
+	// Fields 121, 160 and 201 arrived in part.
+	if got := rel.figures(logs); got["fields_damaged"] < 3 || got["acks_withheld"] < 3 {
+		t.Errorf("the receiver's summary does not show the losses: %v", got)
+	}
+	timing.done(t)
+}
+
+// stalling is a source that stops now and then, for longer than the relay has
+// frames in store.
+type stalling struct{ *pictures }
+
+func (s stalling) ReadFrame(dst []byte) {
+	if s.n%60 == 59 {
+		time.Sleep(800 * time.Millisecond)
+	}
+	s.pictures.ReadFrame(dst)
+}
+
+// testStall checks that a source that stalls does not look like a bad network.
+func testStall(t *testing.T, pulse *pulse, logs *relayLog, codec dataplane.Codec) {
+	skipSmallBuffers(t, codec)
+	timing := newTiming(pulse)
+	src := &pictures{source: 1}
+	s := newScreen(src)
+	r := startReceiver(t, s, 0)
+	rel := newRelay(t, r.wire, pulse)
+	cfg := piPlane(groovy.NTSC480i60, codec, stalling{src})
+	cfg.DeltaLZ4Enabled = codec == dataplane.CodecLZ4
+	stop := rel.cast(cfg)
+	s.waitFields(t, 200)
+	stop()
+	s.expectIntact(t)
+
+	got := rel.figures(logs)
+	t.Logf("summary: %v", got)
+	stalled, other := "frame_numbers_skipped", "fields_repeated"
+	if codec == dataplane.CodecRaw {
+		stalled, other = other, stalled
+	}
+	if got[stalled] < 20 {
+		t.Errorf("%s is %d, so the source did not stall", stalled, got[stalled])
+	}
+	for _, figure := range []string{"fields_damaged", "acks_withheld", other} {
+		if n, ok := got[figure]; !ok || n != 0 {
+			timing.errorf("%s is %d (present: %v) without any loss", figure, n, ok)
 		}
 	}
 	timing.done(t)

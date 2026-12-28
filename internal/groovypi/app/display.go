@@ -18,6 +18,12 @@ const (
 	// refreshWait bounds one wait for the display, so that a display that has
 	// stopped does not keep the logo loop from hearing about a new session.
 	refreshWait = 100 * time.Millisecond
+
+	// Where we draw nothing, aliveEvery is how often to look whether the display
+	// is still there, and aliveWait how long that may hold up the next scene. A
+	// renderer that is gone says so at once.
+	aliveEvery = time.Second
+	aliveWait  = 5 * time.Millisecond
 )
 
 type sceneKind uint8
@@ -158,6 +164,8 @@ func (d *display) signal() {
 // run is the display goroutine. It returns nil when ctx ends, or an error when
 // the display cannot be used at all.
 func (d *display) run(ctx context.Context) error {
+	alive := time.NewTicker(aliveEvery)
+	defer alive.Stop()
 	for ctx.Err() == nil {
 		sc, settled, logoIn := d.next(time.Now())
 		if !settled {
@@ -184,6 +192,10 @@ func (d *display) run(ctx context.Context) error {
 			return err
 		case <-d.wake:
 		case <-expired:
+		case <-alive.C:
+			if err := d.waitRefresh(ctx, aliveWait); err != nil {
+				return err
+			}
 		}
 		if timer != nil {
 			timer.Stop()
@@ -328,12 +340,19 @@ func (d *display) drawLogo(ctx context.Context) error {
 	if err := d.present(); err != nil {
 		return err
 	}
-	wait, cancel := context.WithTimeout(ctx, refreshWait)
+	return d.waitRefresh(ctx, refreshWait)
+}
+
+// waitRefresh waits for the next refresh, but not for longer than limit. An
+// error means that the display is unusable, not that it is slow.
+func (d *display) waitRefresh(ctx context.Context, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	if err := d.r.WaitRefresh(wait); err != nil && wait.Err() == nil {
-		return fmt.Errorf("wait for the display: %w", err)
+	err := d.r.WaitRefresh(ctx)
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("wait for the display: %w", err)
 }
 
 // present shows d.frame, which holds a picture of our own.

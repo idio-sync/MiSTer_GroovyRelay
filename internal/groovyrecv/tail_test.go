@@ -84,8 +84,8 @@ func (r *rig) undisturbed(t *testing.T) {
 	if !r.e.active {
 		t.Error("session ended")
 	}
-	if r.e.st.damaged != 0 || r.e.st.audioDamaged != 0 || r.e.st.withheld != 0 {
-		t.Errorf("loss reported without loss: %+v", r.e.st)
+	if st := r.stats(); st.DamagedFields != 0 || st.DamagedAudio != 0 || st.ACKsWithheld != 0 {
+		t.Errorf("loss reported without loss: %+v", st)
 	}
 }
 

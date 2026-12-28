@@ -4,15 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"sync/atomic"
 	"time"
 
 	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovypi/audio"
+	"github.com/idio-sync/MiSTer_GroovyRelay/internal/groovyrecv"
 )
-
-// maxMissing is how far a frame number may jump and still count as fields that
-// did not arrive. More is a sender that numbers anew.
-const maxMissing = 600
 
 type fieldOutcome uint8
 
@@ -22,37 +20,29 @@ const (
 	fieldDropped                     // not shown
 )
 
-// sessionStats counts what became of a session's fields. What was lost on the
-// way and the withheld ACKs are in the engine's own log lines.
+// sessionStats counts what became of a session's fields once they were here.
+// What happened to them on the way is in groovyrecv.Stats.
 type sessionStats struct {
-	active, sound bool
-	started       time.Time
+	active  bool
+	sender  netip.AddrPort
+	started time.Time
+	sound   *soundWatch // nil = the session has no sound
 
 	// next and later show the field relation. In 480i one of them stands still;
 	// if both grow, fields arrive around the moment the display takes them.
 	next, later, dropped uint64
-	// missing counts frame numbers for which no field came: lost datagrams, but
-	// also fields the sender skipped or repeated.
-	missing   uint64
-	lastFrame uint32
-	haveFrame bool
 }
 
-func (a *App) countField(frame uint32, outcome fieldOutcome) {
+func (a *App) countField(outcome fieldOutcome) {
 	a.statsMu.Lock()
 	defer a.statsMu.Unlock()
-	st := &a.stats
-	if step := frame - st.lastFrame; st.haveFrame && 1 < step && step <= maxMissing {
-		st.missing += uint64(step - 1)
-	}
-	st.haveFrame, st.lastFrame = true, frame
 	switch outcome {
 	case fieldNext:
-		st.next++
+		a.stats.next++
 	case fieldLater:
-		st.later++
+		a.stats.later++
 	case fieldDropped:
-		st.dropped++
+		a.stats.dropped++
 	}
 }
 
@@ -69,65 +59,90 @@ func (a *App) logStats(ctx context.Context) {
 		case <-tick.C:
 		}
 		a.statsMu.Lock()
-		st := a.stats
+		active, attrs := a.stats.active, a.statsAttrs()
 		a.statsMu.Unlock()
-		if st.active {
-			slog.Info("casting", a.statsAttrs(st)...)
+		if active {
+			slog.Info("casting", attrs...)
 		}
 	}
 }
 
-func (a *App) statsAttrs(st sessionStats) []any {
-	at := a.r.Raster()
+// statsAttrs describes the running session. All figures count from its start,
+// except refreshes_since_mode_set, as a mode often outlives a session. Call it
+// with statsMu held: SessionEnd takes that too, and the engine's figures only
+// start over after SessionEnd, so they belong to the same session.
+func (a *App) statsAttrs() []any {
+	st := a.stats
+	var rx groovyrecv.Stats
+	if a.recv != nil {
+		rx = a.recv.Stats()
+	}
+	sound, underruns := "off", uint64(0)
+	if st.sound != nil {
+		sound, underruns = st.sound.state(), st.sound.underruns.Load()
+	}
 	return []any{
+		"sender", st.sender.String(),
 		"seconds", int(time.Since(st.started).Seconds()),
 		"fields_shown", st.next + st.later,
 		"shown_next_refresh", st.next,
 		"shown_one_later", st.later,
-		"fields_missing", st.missing,
 		"fields_dropped", st.dropped,
-		"display_refreshes", at.Seq,
-		"audio", a.sound.state(st.sound),
-		"audio_underruns", a.sound.underruns.Load(),
+		// These two rise when the network loses datagrams.
+		"fields_damaged", rx.DamagedFields,
+		"acks_withheld", rx.ACKsWithheld,
+		// These two rise when the sender's source stalls or is slow, the first
+		// also when a field is lost altogether.
+		"frame_numbers_skipped", rx.SkippedFrames,
+		"fields_repeated", rx.Duplicates,
+		"refreshes_since_mode_set", a.r.Raster().Seq,
+		"audio", sound,
+		"audio_underruns", underruns,
 	}
 }
 
-// soundWatch notes what happens to the sound output, which the Player itself
-// only logs at the end of a session.
+// soundWatch notes what happens to one session's sound output, which the Player
+// itself only logs at the end of a session.
 type soundWatch struct {
-	opened, failed, playing atomic.Bool
-	underruns               atomic.Uint64
+	now       atomic.Int32 // one of the sound constants
+	underruns atomic.Uint64
 }
 
-func (w *soundWatch) begin() {
-	w.opened.Store(false)
-	w.failed.Store(false)
-	w.playing.Store(false)
-	w.underruns.Store(0)
-}
+const (
+	soundOpening int32 = iota
+	soundNoDevice
+	soundWaiting
+	soundPlaying
+)
 
-func (w *soundWatch) state(wanted bool) string {
-	switch {
-	case !wanted:
-		return "off"
-	case w.failed.Load():
+func (w *soundWatch) state() string {
+	switch w.now.Load() {
+	case soundNoDevice:
 		return "no device"
-	case w.playing.Load():
-		return "playing"
-	case w.opened.Load():
+	case soundWaiting:
 		return "waiting for sound"
+	case soundPlaying:
+		return "playing"
 	}
 	return "opening"
 }
 
-func (w *soundWatch) opener(open audio.Opener) audio.Opener {
+// watched makes the outputs that open returns report to the soundWatch of the
+// session they were opened for. The Player can still be busy with one session's
+// output when the next session has begun.
+//
+// If it starts to open one for a session at the very moment the next begins, that
+// reports to the new session, but only until the Player closes it unused and
+// opens the right one.
+func (a *App) watched(open audio.Opener) audio.Opener {
 	return func(device string, rate, channels int) (audio.Output, error) {
+		w := a.sound.Load()
 		out, err := open(device, rate, channels)
-		w.failed.Store(err != nil)
 		if err != nil {
+			w.now.Store(soundNoDevice)
 			return nil, err
 		}
-		w.opened.Store(true)
+		w.now.Store(soundWaiting)
 		return &watchedOutput{Output: out, w: w}, nil
 	}
 }
@@ -145,10 +160,10 @@ func (o *watchedOutput) Write(pcm []byte) (int, error) {
 	case errors.Is(err, audio.ErrUnderrun):
 		o.ranDry()
 	case err != nil:
-		o.w.failed.Store(true)
+		o.w.now.Store(soundNoDevice)
 	case n > 0:
 		o.running = true
-		o.w.playing.Store(true)
+		o.w.now.Store(soundPlaying)
 	}
 	return n, err
 }
@@ -157,7 +172,7 @@ func (o *watchedOutput) Delay() (int, error) {
 	n, err := o.Output.Delay()
 	switch {
 	case err != nil:
-		o.w.failed.Store(true)
+		o.w.now.Store(soundNoDevice)
 	case n <= 0 && o.running:
 		o.ranDry()
 	}
@@ -166,6 +181,6 @@ func (o *watchedOutput) Delay() (int, error) {
 
 func (o *watchedOutput) ranDry() {
 	o.running = false
-	o.w.playing.Store(false)
+	o.w.now.Store(soundWaiting)
 	o.w.underruns.Add(1)
 }
